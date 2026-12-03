@@ -112,9 +112,12 @@ services:
       REDIS_PASSWORD_FILE: /run/secrets/redis_password
       REDIS_DB: 0
       REDIS_TLS: "false"
+      AUDIT_SIGNING_KEY_FILE: /run/secrets/audit_signing_key
+      AUDIT_CHECKPOINT_INTERVAL: 5m
     secrets:
       - database_password
       - redis_password
+      - audit_signing_key
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -166,6 +169,8 @@ secrets:
     file: ./.dev/secrets/redis_password
   redis_acl:
     file: ./.dev/secrets/redis_acl
+  audit_signing_key:
+    file: ./.dev/secrets/audit_signing_key
 
 networks:
   rivergate:

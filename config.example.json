@@ -4,6 +4,8 @@
   "worker_health_addr": ":8081",
   "log_level": "info",
   "log_format": "json",
+  "audit_signing_key_file": "",
+  "audit_checkpoint_interval": "5m",
   "read_header_timeout": "5s",
   "read_timeout": "15s",
   "write_timeout": "30s",

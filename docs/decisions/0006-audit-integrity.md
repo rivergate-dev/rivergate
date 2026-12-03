@@ -1,6 +1,6 @@
 # ADR-0006: Audit integrity, retention and availability
 
-- **Status:** Accepted for integrity architecture; read availability and retention details remain open
+- **Status:** Accepted for integrity and read-availability policy; retention/export operations remain open
 - **Date:** 2026-12-04
 - **Decision owner:** Product owner
 
@@ -10,9 +10,11 @@ Audit events must be durable and tamper-evident, not ordinary logs. A hash chain
 
 ## Decision
 
-Store append-only audit records in PostgreSQL. Canonically serialize versioned event fields and chain them with a cryptographic hash per organization. Append events in the same PostgreSQL transaction as the associated state change where possible. Secret retrieval records a durable event before plaintext is released; the architecture currently recommends failing closed if that write cannot be committed, subject to availability policy confirmation before implementation.
+Store append-only audit records in PostgreSQL. Canonically serialize versioned event fields and chain them with a cryptographic hash per organization. Append events in the same PostgreSQL transaction as the associated state change where possible. For a successful secret read, Rivergate may load/decrypt the value internally, but must durably commit its corresponding success event before returning any secret material to the caller. If the audit commit fails, discard the in-memory value on a best-effort basis and return an audit-unavailable error. Do not send partial or cached secret material.
 
 Periodically sign each organization's checkpoint (chain identifier, covered sequence range, head hash, timestamp, event/hash schema version) using a signing key protected separately from data-encryption root keys. Store checkpoint metadata/signature in PostgreSQL and export signed checkpoints to an independently controlled destination. Optional external WORM storage may retain checkpoints and audit exports. Verification keys and checkpoint copies must be available outside the database being verified.
+
+Phase 2 does not implement a bounded break-glass path. Any future exception to fail-closed reads requires a separate security design, explicit authorization, threat review and a new accepted ADR before implementation.
 
 Runtime DB credentials may append/read audit rows but cannot update/delete them or modify chain heads except through the audited append path. Retention, export and legal-hold operations use separate privileged roles and are themselves audited. Audit payloads contain no secret values, credentials, request/response bodies, private key material or raw tokens.
 
@@ -22,11 +24,10 @@ Hash chaining detects changes only when compared with a trusted chain head/check
 
 ## Open implementation details
 
-- **Read availability:** current recommendation is fail-closed secret retrieval if durable audit persistence fails. Confirm the operational policy and emergency break-glass behavior before the audit implementation; do not silently return plaintext without an audit record.
 - **Retention:** define default retention, customer-configurable range, export format and purge/legal-hold behavior before audit retention is implemented.
 - **Throughput:** begin with a per-organization serialized chain head for simple ordered verification; benchmark and define sharding/checkpoint batching before scaling beyond the serialization point.
-- **Checkpoint cadence and sink:** choose cadence, retry/backlog limits, formats and destination during the audit implementation milestone.
+- **Checkpoint cadence and sink:** Phase 2 implements a configurable five-minute checkpoint interval and stores signed checkpoints in PostgreSQL. External export and WORM adapters remain follow-up work; production must configure an independently controlled destination before treating checkpoints as externally anchored.
 
 ## Consequences
 
-Signed checkpoints require a separate key lifecycle, access policy and recovery procedure. Export failures must be visible and alertable; the maximum uncheckpointed window must be explicit. Fail-closed read behavior can reduce availability during audit outages. Optional WORM support must not be represented as enabled unless configured and verified.
+Signed checkpoints require a separate key lifecycle, access policy and recovery procedure. Export failures must be visible and alertable; the maximum uncheckpointed window must be explicit. Fail-closed read behavior can reduce availability during audit outages; this is the accepted security policy. Optional WORM support must not be represented as enabled unless configured and verified.

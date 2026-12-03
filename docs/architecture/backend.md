@@ -19,7 +19,7 @@ The foundation uses Go 1.27, [`chi` v5.4.0](https://github.com/go-chi/chi/releas
 - `dashboard/` initializes React, TypeScript, Vite, Tailwind, TanStack Query, React Router, shadcn/ui configuration, ESLint and Vitest.
 - CI runs Go tests/vet/build, dashboard lint/tests/build and Compose configuration validation.
 
-The developer ran the PostgreSQL/Redis integration target successfully and reported healthy PostgreSQL, Redis, API, worker and dashboard containers. This status describes foundation scope only. No authentication, authorization policies, secret storage, key provider, audit engine or durable queue is implemented yet.
+The developer ran the PostgreSQL/Redis integration target successfully and reported healthy PostgreSQL, Redis, API, worker and dashboard containers. The Phase 1 foundation is complete. Phase 2 now includes an audit append/read-gate package, PostgreSQL chain schema, and worker checkpoint signing; authentication, authorization policies, secret storage, key provider and durable queue are not implemented yet.
 
 ## Dependency direction
 
@@ -94,3 +94,7 @@ On shutdown, stop accepting work, drain in-flight HTTP requests, stop claiming j
 ## API evolution
 
 Version public routes and schemas. OpenAPI is the source of truth for public request/response types; generated clients are checked for drift. Additive changes are preferred; breaking changes require a new version and a deprecation period. Encryption-at-rest format version is separate from public API version. Audit event schemas and queued job schema include explicit versions and upgrade handling.
+
+## Phase 2 audit track
+
+The approved audit semantics are specified in [`audit.md`](audit.md): PostgreSQL is the durable store; successful secret reads fail closed unless the matching event commits; hash-chain events are append-only; and separately protected keys sign periodic checkpoints. No bounded break-glass mode is implemented. The audit slice is implemented independently of authentication, secret APIs and the key provider; later secret-read use cases must use the provided audit gate before returning bytes. The developer reports that `make up` built the services, applied migrations, and started the API healthy and worker; `make test` passed. Those commands currently report no test files for `internal/audit` or `internal/audit/signing`, so the fail-closed and checkpoint semantics still need direct security-focused test coverage before claiming they are verified.

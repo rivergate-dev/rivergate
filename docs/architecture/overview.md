@@ -111,7 +111,7 @@ Start the Go modules and independent build targets in Phase 1. The operator can 
 |---|---|---|
 | 0 Architecture | this design, ADRs, data and trust boundaries, unresolved decisions | security/key custody and tenant boundary approvals recorded |
 | 1 Foundation | **Complete:** repo, config, PG/Redis clients, migrations, API/worker shells, CI, Compose, health, dashboard and tests | developer-reported PostgreSQL/Redis integration passed; all Compose services reported healthy |
-| 2 Security foundation | key provider, envelope crypto, identity, policy, tenant isolation, audit | crypto and authorization reviews; negative tenant and disclosure tests |
+| 2 Security foundation | **Audit slice in progress:** append-only PostgreSQL audit, hash chain, separately signed checkpoints, fail-closed secret-read gate; key provider, envelope crypto, identity and policy follow | audit persistence failure denies secret return; chain/checkpoint verification and signing-key separation reviewed |
 | 3 Core secrets | org/project/env, metadata, immutable versions, read/write/rollback | API contract and transaction invariants covered |
 | 4 Delivery clients | OpenAPI, CLI, SDK, token lifecycle | clients use public API and documented auth |
 | 5 Dashboard | one unified management UI | complete workflows and permission/accessibility review |
@@ -122,4 +122,4 @@ Start the Go modules and independent build targets in Phase 1. The operator can 
 
 ## Open decisions
 
-See [decision register](../decisions/README.md). The product owner has selected local root-key custody initially, organization-level KEKs, project-level encryption keys, unique DEKs per secret version, and hash-chained audit records with separately signed checkpoints. These are reflected in the accepted ADRs. Remaining policy details include audit outage/break-glass behavior, audit retention, checkpoint cadence/sink configuration and customer RPO/RTO. Phase 1 remains stopped pending review of the revised security architecture as requested.
+See [decision register](../decisions/README.md). The product owner selected local root-key custody initially, organization-level KEKs, project-level encryption keys, unique DEKs per secret version, and hash-chained audit records with separately signed checkpoints. These are reflected in the accepted ADRs. ADR-0006 now requires fail-closed secret reads and explicitly defers break-glass to a future separately designed and authorized capability. Audit retention, external checkpoint export, production database role separation, and customer RPO/RTO remain open. Phase 1 engineering foundation is complete. The developer reports that the Phase 2 audit slice builds, migrations apply, the API starts healthy and `make test` passes; dedicated audit-package tests and security review remain outstanding.

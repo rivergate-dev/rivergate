@@ -25,6 +25,8 @@ type Config struct {
 	WorkerHealthAddr  string   `json:"worker_health_addr"`
 	LogLevel          string   `json:"log_level"`
 	LogFormat         string   `json:"log_format"`
+	AuditSigningKeyFile string `json:"audit_signing_key_file"`
+	AuditCheckpointInterval Duration `json:"audit_checkpoint_interval"`
 	ReadHeaderTimeout Duration `json:"read_header_timeout"`
 	ReadTimeout       Duration `json:"read_timeout"`
 	WriteTimeout      Duration `json:"write_timeout"`
@@ -101,6 +103,7 @@ func Load() (Config, error) {
 		WorkerHealthAddr:  ":8081",
 		LogLevel:          "info",
 		LogFormat:         "json",
+		AuditCheckpointInterval: Duration(5 * time.Minute),
 		ReadHeaderTimeout: Duration(5 * time.Second),
 		ReadTimeout:       Duration(15 * time.Second),
 		WriteTimeout:      Duration(30 * time.Second),
@@ -168,6 +171,7 @@ func applyEnvironment(cfg *Config) error {
 	setString("WORKER_HEALTH_ADDR", &cfg.WorkerHealthAddr)
 	setString("LOG_LEVEL", &cfg.LogLevel)
 	setString("LOG_FORMAT", &cfg.LogFormat)
+	setString("AUDIT_SIGNING_KEY_FILE", &cfg.AuditSigningKeyFile)
 	setString("DATABASE_HOST", &cfg.Database.Host)
 	setString("DATABASE_NAME", &cfg.Database.Name)
 	setString("DATABASE_USER", &cfg.Database.User)
@@ -181,6 +185,7 @@ func applyEnvironment(cfg *Config) error {
 		"HTTP_WRITE_TIMEOUT":       &cfg.WriteTimeout,
 		"HTTP_IDLE_TIMEOUT":        &cfg.IdleTimeout,
 		"SHUTDOWN_TIMEOUT":         &cfg.ShutdownTimeout,
+		"AUDIT_CHECKPOINT_INTERVAL": &cfg.AuditCheckpointInterval,
 	} {
 		if value, ok := os.LookupEnv(key); ok {
 			parsed, err := time.ParseDuration(strings.TrimSpace(value))
@@ -307,6 +312,7 @@ func validate(cfg Config) error {
 		"write timeout":       cfg.WriteTimeout.Std(),
 		"idle timeout":        cfg.IdleTimeout.Std(),
 		"shutdown timeout":    cfg.ShutdownTimeout.Std(),
+		"audit checkpoint interval": cfg.AuditCheckpointInterval.Std(),
 	} {
 		if d <= 0 {
 			return fmt.Errorf("%s must be positive", name)

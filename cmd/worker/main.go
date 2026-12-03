@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"github.com/rivergate-dev/rivergate/internal/config"
+	"github.com/rivergate-dev/rivergate/internal/audit/signing"
 	"github.com/rivergate-dev/rivergate/internal/platform/logging"
 	"github.com/rivergate-dev/rivergate/internal/platform/postgres"
 	"github.com/rivergate-dev/rivergate/internal/platform/redispool"
@@ -30,6 +31,13 @@ func run() error {
 	if cfg.Redis.Addr == "" {
 		return errors.New("REDIS_ADDR is required for the worker process")
 	}
+	if cfg.AuditSigningKeyFile == "" {
+		return errors.New("AUDIT_SIGNING_KEY_FILE is required for the worker process")
+	}
+	auditSigner, err := signing.Load(cfg.AuditSigningKeyFile)
+	if err != nil {
+		return err
+	}
 	logger, err := logging.New(cfg.LogLevel, cfg.LogFormat)
 	if err != nil {
 		return err
@@ -48,5 +56,5 @@ func run() error {
 			logger.Error("close Redis client", "error", err)
 		}
 	}()
-	return worker.Run(ctx, logger, db, cache, cfg.WorkerHealthAddr, cfg)
+	return worker.Run(ctx, logger, db, cache, cfg.WorkerHealthAddr, cfg, auditSigner)
 }

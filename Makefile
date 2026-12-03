@@ -1,4 +1,4 @@
-.PHONY: help dev-init up down logs migrate test test-go test-frontend test-integration lint build clean
+.PHONY: help dev-init audit-keygen up down logs migrate test test-go test-frontend test-integration lint build clean
 
 GOCACHE ?= $(CURDIR)/.cache/go-build
 export GOCACHE
@@ -6,6 +6,7 @@ export GOCACHE
 help:
 	@printf '%s\n' \
 	  'make dev-init          Generate local-only development credentials' \
+	  'make audit-keygen      Generate the local audit checkpoint signing key' \
 	  'make up                Start the Docker Compose development stack' \
 	  'make down              Stop the development stack' \
 	  'make migrate           Run SQL migrations against the configured database' \
@@ -17,8 +18,12 @@ help:
 dev-init:
 	@./scripts/dev-init.sh
 
+audit-keygen:
+	go run ./cmd/audit-keygen --key-file .dev/secrets/audit_signing_key
+
 up:
 	@test -f .env || $(MAKE) dev-init
+	@test -f .dev/secrets/audit_signing_key || $(MAKE) audit-keygen
 	docker compose up --build -d
 
 down:
@@ -53,7 +58,7 @@ lint:
 	cd dashboard && npm run lint
 
 build:
-	go build ./cmd/server ./cmd/worker ./cmd/migrate
+	go build ./cmd/server ./cmd/worker ./cmd/migrate ./cmd/audit-keygen
 	cd dashboard && npm run build
 
 clean:

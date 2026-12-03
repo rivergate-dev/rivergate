@@ -1,0 +1,331 @@
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const maxConfigFileSize = 1 << 20
+
+// Config contains non-secret settings and the contents loaded from secret files.
+// Do not log this structure or add a formatter that prints its fields.
+type Config struct {
+	Environment       string   `json:"environment"`
+	HTTPAddr          string   `json:"http_addr"`
+	WorkerHealthAddr  string   `json:"worker_health_addr"`
+	LogLevel          string   `json:"log_level"`
+	LogFormat         string   `json:"log_format"`
+	ReadHeaderTimeout Duration `json:"read_header_timeout"`
+	ReadTimeout       Duration `json:"read_timeout"`
+	WriteTimeout      Duration `json:"write_timeout"`
+	IdleTimeout       Duration `json:"idle_timeout"`
+	ShutdownTimeout   Duration `json:"shutdown_timeout"`
+	Database          Database `json:"database"`
+	Redis             Redis    `json:"redis"`
+}
+
+type Duration time.Duration
+
+func (d *Duration) UnmarshalJSON(data []byte) error {
+	var value string
+	if err := json.Unmarshal(data, &value); err != nil {
+		return errors.New("duration values must be strings such as 15s")
+	}
+	parsed, err := time.ParseDuration(value)
+	if err != nil {
+		return errors.New("duration value is invalid")
+	}
+	*d = Duration(parsed)
+	return nil
+}
+
+func (d Duration) Std() time.Duration { return time.Duration(d) }
+
+type Database struct {
+	Host         string `json:"host"`
+	Port         int    `json:"port"`
+	Name         string `json:"name"`
+	User         string `json:"user"`
+	PasswordFile string `json:"password_file"`
+	SSLMode      string `json:"ssl_mode"`
+	password     string
+}
+
+type Redis struct {
+	Addr         string `json:"addr"`
+	PasswordFile string `json:"password_file"`
+	password     string
+	DB           int  `json:"db"`
+	TLS          bool `json:"tls"`
+}
+
+func (cfg Database) Secret() string { return cfg.password }
+func (cfg Redis) Secret() string    { return cfg.password }
+
+func (Database) String() string { return "<PostgreSQL configuration redacted>" }
+func (Redis) String() string    { return "<Redis configuration redacted>" }
+
+func (Database) LogValue() slog.Value { return slog.StringValue("<PostgreSQL configuration redacted>") }
+func (Redis) LogValue() slog.Value    { return slog.StringValue("<Redis configuration redacted>") }
+
+func (cfg Config) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("environment", cfg.Environment),
+		slog.String("http_addr", cfg.HTTPAddr),
+		slog.String("worker_health_addr", cfg.WorkerHealthAddr),
+		slog.String("log_level", cfg.LogLevel),
+		slog.String("log_format", cfg.LogFormat),
+		slog.String("database_host", cfg.Database.Host),
+		slog.Int("database_port", cfg.Database.Port),
+		slog.String("database_name", cfg.Database.Name),
+		slog.String("redis_addr", cfg.Redis.Addr),
+	)
+}
+
+func (Config) String() string { return "<rivergate configuration redacted>" }
+
+func Load() (Config, error) {
+	cfg := Config{
+		Environment:       "development",
+		HTTPAddr:          ":8080",
+		WorkerHealthAddr:  ":8081",
+		LogLevel:          "info",
+		LogFormat:         "json",
+		ReadHeaderTimeout: Duration(5 * time.Second),
+		ReadTimeout:       Duration(15 * time.Second),
+		WriteTimeout:      Duration(30 * time.Second),
+		IdleTimeout:       Duration(60 * time.Second),
+		ShutdownTimeout:   Duration(10 * time.Second),
+		Database: Database{
+			Port:    5432,
+			SSLMode: "verify-full",
+		},
+	}
+
+	if path := strings.TrimSpace(os.Getenv("RIVERGATE_CONFIG_FILE")); path != "" {
+		if err := loadFile(&cfg, path); err != nil {
+			return Config{}, err
+		}
+	}
+	if err := applyEnvironment(&cfg); err != nil {
+		return Config{}, err
+	}
+	if err := loadPasswords(&cfg); err != nil {
+		return Config{}, err
+	}
+	if err := validate(cfg); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+func loadFile(cfg *Config, path string) error {
+	f, err := os.Open(filepath.Clean(path))
+	if err != nil {
+		return fmt.Errorf("open configuration file: %w", err)
+	}
+	defer f.Close()
+
+	data, err := io.ReadAll(io.LimitReader(f, maxConfigFileSize+1))
+	if err != nil {
+		return fmt.Errorf("read configuration file: %w", err)
+	}
+	if len(data) > maxConfigFileSize {
+		return errors.New("configuration file exceeds 1 MiB limit")
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(cfg); err != nil {
+		return fmt.Errorf("decode configuration file: %w", err)
+	}
+	if err := dec.Decode(new(any)); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return errors.New("configuration file must contain one JSON document")
+		}
+		return fmt.Errorf("decode configuration file: %w", err)
+	}
+	return nil
+}
+
+func applyEnvironment(cfg *Config) error {
+	setString := func(key string, dst *string) {
+		if value, ok := os.LookupEnv(key); ok {
+			*dst = strings.TrimSpace(value)
+		}
+	}
+	setString("RIVERGATE_ENV", &cfg.Environment)
+	setString("HTTP_ADDR", &cfg.HTTPAddr)
+	setString("WORKER_HEALTH_ADDR", &cfg.WorkerHealthAddr)
+	setString("LOG_LEVEL", &cfg.LogLevel)
+	setString("LOG_FORMAT", &cfg.LogFormat)
+	setString("DATABASE_HOST", &cfg.Database.Host)
+	setString("DATABASE_NAME", &cfg.Database.Name)
+	setString("DATABASE_USER", &cfg.Database.User)
+	setString("DATABASE_PASSWORD_FILE", &cfg.Database.PasswordFile)
+	setString("DATABASE_SSLMODE", &cfg.Database.SSLMode)
+	setString("REDIS_ADDR", &cfg.Redis.Addr)
+	setString("REDIS_PASSWORD_FILE", &cfg.Redis.PasswordFile)
+	for key, dst := range map[string]*Duration{
+		"HTTP_READ_HEADER_TIMEOUT": &cfg.ReadHeaderTimeout,
+		"HTTP_READ_TIMEOUT":        &cfg.ReadTimeout,
+		"HTTP_WRITE_TIMEOUT":       &cfg.WriteTimeout,
+		"HTTP_IDLE_TIMEOUT":        &cfg.IdleTimeout,
+		"SHUTDOWN_TIMEOUT":         &cfg.ShutdownTimeout,
+	} {
+		if value, ok := os.LookupEnv(key); ok {
+			parsed, err := time.ParseDuration(strings.TrimSpace(value))
+			if err != nil {
+				return fmt.Errorf("%s must be a duration such as 15s", key)
+			}
+			*dst = Duration(parsed)
+		}
+	}
+
+	if value, ok := os.LookupEnv("DATABASE_PORT"); ok {
+		port, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil {
+			return errors.New("DATABASE_PORT must be an integer")
+		}
+		cfg.Database.Port = port
+	}
+	if value, ok := os.LookupEnv("REDIS_DB"); ok {
+		db, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil {
+			return errors.New("REDIS_DB must be an integer")
+		}
+		cfg.Redis.DB = db
+	}
+	if value, ok := os.LookupEnv("REDIS_TLS"); ok {
+		tlsEnabled, err := strconv.ParseBool(strings.TrimSpace(value))
+		if err != nil {
+			return errors.New("REDIS_TLS must be true or false")
+		}
+		cfg.Redis.TLS = tlsEnabled
+	}
+	return nil
+}
+
+func loadPasswords(cfg *Config) error {
+	var err error
+	if cfg.Database.PasswordFile != "" {
+		cfg.Database.password, err = readSecretFile(cfg.Database.PasswordFile, cfg.Environment == "production")
+		if err != nil {
+			return fmt.Errorf("load database password file: %w", err)
+		}
+	}
+	if cfg.Redis.PasswordFile != "" {
+		cfg.Redis.password, err = readSecretFile(cfg.Redis.PasswordFile, cfg.Environment == "production")
+		if err != nil {
+			return fmt.Errorf("load Redis password file: %w", err)
+		}
+	}
+	return nil
+}
+
+func readSecretFile(path string, production bool) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", errors.New("secret file is unavailable")
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("secret file must be a regular file")
+	}
+	if production && info.Mode().Perm()&0o077 != 0 {
+		return "", errors.New("production secret file permissions are too broad")
+	}
+	if info.Size() == 0 || info.Size() > 64*1024 {
+		return "", errors.New("secret file has an invalid size")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", errors.New("secret file cannot be read")
+	}
+	value := strings.TrimRight(string(data), "\r\n")
+	if value == "" {
+		return "", errors.New("secret file is empty")
+	}
+	return value, nil
+}
+
+func validate(cfg Config) error {
+	switch cfg.Environment {
+	case "development", "test", "production":
+	default:
+		return errors.New("RIVERGATE_ENV must be development, test, or production")
+	}
+	if _, _, err := net.SplitHostPort(cfg.HTTPAddr); err != nil {
+		return errors.New("HTTP_ADDR must be a host:port address")
+	}
+	if cfg.Environment == "production" {
+		if _, _, err := net.SplitHostPort(cfg.WorkerHealthAddr); err != nil {
+			return errors.New("WORKER_HEALTH_ADDR must be a host:port address")
+		}
+	}
+	if cfg.Database.Host == "" || cfg.Database.Name == "" || cfg.Database.User == "" {
+		return errors.New("DATABASE_HOST, DATABASE_NAME, and DATABASE_USER are required")
+	}
+	if cfg.Database.Port < 1 || cfg.Database.Port > 65535 {
+		return errors.New("DATABASE_PORT must be between 1 and 65535")
+	}
+	if cfg.Database.PasswordFile == "" {
+		return errors.New("DATABASE_PASSWORD_FILE is required; provide credentials through a protected file")
+	}
+	switch cfg.Database.SSLMode {
+	case "disable", "require", "verify-ca", "verify-full":
+	default:
+		return errors.New("DATABASE_SSLMODE must be disable, require, verify-ca, or verify-full")
+	}
+	if cfg.Environment == "production" && cfg.Database.SSLMode != "verify-ca" && cfg.Database.SSLMode != "verify-full" {
+		return errors.New("production requires DATABASE_SSLMODE=verify-ca or verify-full")
+	}
+	if cfg.Redis.Addr != "" {
+		if _, _, err := net.SplitHostPort(cfg.Redis.Addr); err != nil {
+			return errors.New("REDIS_ADDR must be a host:port address")
+		}
+		if cfg.Redis.DB < 0 {
+			return errors.New("REDIS_DB must not be negative")
+		}
+		if cfg.Redis.PasswordFile == "" {
+			return errors.New("REDIS_PASSWORD_FILE is required when REDIS_ADDR is configured")
+		}
+	} else if cfg.Redis.PasswordFile != "" {
+		return errors.New("REDIS_ADDR is required when REDIS_PASSWORD_FILE is configured")
+	}
+	for name, d := range map[string]time.Duration{
+		"read header timeout": cfg.ReadHeaderTimeout.Std(),
+		"read timeout":        cfg.ReadTimeout.Std(),
+		"write timeout":       cfg.WriteTimeout.Std(),
+		"idle timeout":        cfg.IdleTimeout.Std(),
+		"shutdown timeout":    cfg.ShutdownTimeout.Std(),
+	} {
+		if d <= 0 {
+			return fmt.Errorf("%s must be positive", name)
+		}
+	}
+	if cfg.LogFormat != "json" && cfg.LogFormat != "text" {
+		return errors.New("LOG_FORMAT must be json or text")
+	}
+	if _, err := parseLogLevel(cfg.LogLevel); err != nil {
+		return err
+	}
+	return nil
+}
+
+func parseLogLevel(value string) (string, error) {
+	switch strings.ToLower(value) {
+	case "debug", "info", "warn", "error":
+		return strings.ToLower(value), nil
+	default:
+		return "", errors.New("LOG_LEVEL must be debug, info, warn, or error")
+	}
+}

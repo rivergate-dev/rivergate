@@ -1,0 +1,21 @@
+FROM golang:1.27.4-alpine3.22 AS build
+
+WORKDIR /src
+RUN apk add --no-cache ca-certificates git
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/rivergate-server ./cmd/server \
+ && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/rivergate-worker ./cmd/worker \
+ && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/rivergate-migrate ./cmd/migrate
+
+FROM alpine:3.22
+RUN apk add --no-cache ca-certificates wget \
+ && addgroup -S -g 10001 rivergate \
+ && adduser -S -D -H -u 10001 -G rivergate rivergate
+WORKDIR /app
+COPY --from=build --chown=10001:10001 /out/ /app/
+USER 10001:10001
+EXPOSE 8080 8081
+CMD ["/app/rivergate-server"]

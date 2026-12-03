@@ -1,0 +1,19 @@
+# Local development data and generated credentials
+.dev/
+.env
+.cache/
+
+# Go
+/bin/
+coverage.out
+*.test
+
+# Node.js / Vite
+dashboard/node_modules/
+dashboard/dist/
+dashboard/coverage/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/

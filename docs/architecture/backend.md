@@ -1,12 +1,25 @@
 # Backend architecture
 
-**Status:** Phase 0 proposal.
+**Status:** Revised design; Phase 1 foundation is being implemented.
 
 ## Runtime topology
 
-Build one Go module initially with `cmd/server`, `cmd/worker`, and `cmd/migrate`. The API and worker share domain/application packages but have separate entry points, process roles, scaling, shutdown, readiness, and credentials. The migration command is a one-shot deployment job; application instances never auto-run schema changes at startup.
+The root Go module is `github.com/rivergate-dev/rivergate` and uses `cmd/server`, `cmd/worker`, and `cmd/migrate`. The API and worker share internal packages but have separate entry points and process roles. The migration command is a one-shot deployment job; application instances never auto-run schema changes at startup. The dashboard is an independent npm package under `dashboard/`; the Kubernetes Operator will receive a separate Go module when its milestone starts.
 
-Use Go's `net/http` with a maintained router such as `chi` (exact dependency/version selected and pinned in Phase 1). Use `pgx`/`pgxpool` for PostgreSQL. Use explicit interfaces around infrastructure at module boundaries, without abstracting every query or adding a generic repository framework.
+The foundation uses Go 1.27, [`chi` v5.4.0](https://github.com/go-chi/chi/releases) for routing, [`pgx` v5.13.0](https://github.com/jackc/pgx/blob/master/CHANGELOG.md)/`pgxpool` for PostgreSQL, and [`go-redis` v9.24.1](https://github.com/redis/go-redis/releases) for Redis. Dependencies are pinned in `go.mod` and `dashboard/package-lock.json`. These versions were selected from upstream release information; update them through routine dependency review. Use Go `slog` for structured logs. Use explicit interfaces around infrastructure at module boundaries, without abstracting every query or adding a generic repository framework.
+
+## Phase 1 implementation status
+
+- `internal/config` loads defaults, a strict JSON config file and environment overrides; password values come from protected files and are excluded from config logging. Production rejects database TLS modes below `verify-ca`.
+- `internal/platform/postgres` creates a bounded `pgxpool`; `internal/platform/redispool` provides a Redis client and ping adapter. The API and worker expose `/health/live` and `/health/ready`.
+- `internal/platform/migrations` embeds ordered SQL files, serializes migration runs with a PostgreSQL advisory lock and records SHA-256 checksums. Editing an already-applied migration is an error. Migrations are transactional and run only through `cmd/migrate`.
+- `internal/platform/httpx` supplies request IDs, panic recovery, stable sanitized JSON errors and health handlers. It never logs panic values or dependency errors in health responses.
+- `internal/platform/logging` initializes JSON or text `slog` output. Phase 1 contains no secret business data or key material.
+- `internal/worker` is a process/health shell with no registered job handlers. It is not a functional job runner yet.
+- `dashboard/` initializes React, TypeScript, Vite, Tailwind, TanStack Query, React Router, shadcn/ui configuration, ESLint and Vitest.
+- CI runs Go tests/vet/build, dashboard lint/tests/build and Compose configuration validation.
+
+This status describes foundation scope only. No authentication, authorization policies, secret storage, key provider, audit engine or durable queue is implemented yet.
 
 ## Dependency direction
 

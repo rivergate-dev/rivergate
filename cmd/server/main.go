@@ -1,0 +1,80 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/rivergate-dev/rivergate/internal/config"
+	"github.com/rivergate-dev/rivergate/internal/platform/logging"
+	"github.com/rivergate-dev/rivergate/internal/platform/postgres"
+	"github.com/rivergate-dev/rivergate/internal/platform/redispool"
+	"github.com/rivergate-dev/rivergate/internal/server"
+)
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("server stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if cfg.Redis.Addr == "" {
+		return errors.New("REDIS_ADDR is required for the API process")
+	}
+	logger, err := logging.New(cfg.LogLevel, cfg.LogFormat)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	db, err := postgres.NewPool(ctx, cfg.Database)
+	if err != nil {
+		return errors.New("configure PostgreSQL connection pool")
+	}
+	defer db.Close()
+	cache := redispool.New(cfg.Redis)
+	defer func() {
+		if err := cache.Close(); err != nil {
+			logger.Error("close Redis client", "error", err)
+		}
+	}()
+
+	httpServer := &http.Server{
+		Addr:              cfg.HTTPAddr,
+		Handler:           server.NewHandler(logger, db, cache),
+		ReadHeaderTimeout: cfg.ReadHeaderTimeout.Std(),
+		ReadTimeout:       cfg.ReadTimeout.Std(),
+		WriteTimeout:      cfg.WriteTimeout.Std(),
+		IdleTimeout:       cfg.IdleTimeout.Std(),
+	}
+	serveErr := make(chan error, 1)
+	go func() {
+		logger.Info("API server starting", "address", cfg.HTTPAddr, "environment", cfg.Environment)
+		serveErr <- httpServer.ListenAndServe()
+	}()
+	select {
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout.Std())
+		defer cancel()
+		if err := httpServer.Shutdown(shutdownCtx); err != nil {
+			return err
+		}
+		return nil
+	case err := <-serveErr:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	}
+}

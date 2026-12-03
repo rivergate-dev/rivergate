@@ -1,0 +1,7 @@
+.git
+.dev
+.env
+dashboard/node_modules
+dashboard/dist
+**/coverage
+**/*.test

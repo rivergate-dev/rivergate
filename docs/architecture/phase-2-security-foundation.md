@@ -1,6 +1,6 @@
 # Phase 2 security foundation closeout
 
-**Status:** Implementation in workspace; developer verification and independent security review pending. Phase 3 has not started.
+**Status:** Implementation and developer verification complete; independent security review pending. Phase 3 has not started.
 
 ## Implemented scope
 
@@ -24,11 +24,19 @@ Phase 2 has no secret metadata/value API, no dashboard sign-in UI, no machine id
 
 This procedure review confirms the custody and failure boundaries are documented. Production use remains gated on an exercised recovery/rotation plan and independent security review.
 
-## Verification and review required to close Phase 2
+## Verification evidence and remaining review gate
 
-The developer should run formatting and dependency resolution first, because new Go OIDC dependencies require `go.sum` updates. Then run unit tests, integration tests, vet/build and Compose config validation. The identity integration suite uses synthetic OIDC claims and a disposable system-role fixture; it deliberately does not consume the installation-wide bootstrap credential. Exercise bootstrap claim/replay and a configured-provider login against a disposable database/provider. Reviewers should inspect OIDC/session/CSRF handling, bootstrap issuance and recovery limits, key custody and loss response, crypto/AAD contracts, tenant role decisions and query scopes, audit transaction behavior, plus backup/recovery/compromise/rotation runbooks.
+Developer-run verification reported on 2026-12-04 passed:
 
-Do not begin Phase 3 core secret APIs until these checks pass and the revised architecture receives review. Every future secret-value read must authorize first and must not return bytes unless its durable audit success event commits.
+- `make test`: Go unit tests and dashboard tests.
+- `make test-integration`: PostgreSQL and Redis integration suite, including audit chain/checkpoint, key hierarchy and identity/tenant authorization.
+- `make lint`: `go vet` and dashboard ESLint.
+- `make build`: Go services and dashboard production build.
+- `docker compose config --quiet`: Compose configuration validation.
+
+The identity integration suite uses synthetic OIDC claims and a disposable system-role fixture; it deliberately does not consume the installation-wide bootstrap credential. Bootstrap claim/replay and configured-provider OIDC login still need an operational smoke exercise against a disposable database/provider. Independent reviewers should inspect OIDC/session/CSRF handling, bootstrap issuance and recovery limits, key custody and loss response, crypto/AAD contracts, tenant role decisions and query scopes, audit transaction behavior, plus backup/recovery/compromise/rotation runbooks.
+
+Do not begin Phase 3 core secret APIs until the revised architecture receives independent security review and the bootstrap/OIDC operational smoke exercise is recorded. Every future secret-value read must authorize first and must not return bytes unless its durable audit success event commits.
 
 ## Design records
 

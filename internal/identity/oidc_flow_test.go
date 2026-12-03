@@ -3,6 +3,8 @@ package identity
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -32,7 +34,10 @@ func (m *memoryFlowCache) GetDel(_ context.Context, key string) ([]byte, error) 
 }
 
 func TestOIDCFlowIsBoundToBrowserAndSingleUse(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "root-keys")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := keyprovider.GenerateRootVersion(dir, 1, true); err != nil {
 		t.Fatal(err)
 	}

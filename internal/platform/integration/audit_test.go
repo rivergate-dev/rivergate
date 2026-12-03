@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -73,7 +74,10 @@ func TestAuditAppendChainAndSignedCheckpoint(t *testing.T) {
 			t.Fatalf("append event %d: %v", sequence, err)
 		}
 	}
-	rootDir := t.TempDir()
+	rootDir := filepath.Join(t.TempDir(), "root-keys")
+	if err := os.Mkdir(rootDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := keyprovider.GenerateRootVersion(rootDir, 1, true); err != nil {
 		t.Fatalf("generate test root key: %v", err)
 	}

@@ -1,6 +1,6 @@
 # Security architecture
 
-**Status:** Phase 0 proposal; threat model to be maintained as features and deployments evolve.
+**Status:** Revised Phase 0 architecture; threat model to be maintained as features and deployments evolve.
 
 ## Security objectives
 
@@ -22,11 +22,12 @@ Threat actors include external unauthenticated users, authenticated users exceed
 |---|---|---|
 | Cross-tenant reads/writes | policy check plus tenant-scoped SQL predicates and composite FKs; optional RLS defense | negative tests for every API/query family; review app DB role |
 | Unauthorized secret read | distinct read-value permission, exact resource authorization, short-lived auth, audit-before-disclosure, rate limits | API auth tests and audit outage behavior |
-| DB snapshot theft | per-version AES-GCM, wrapped DEK, external/separate KEK custody, DB/backups encryption | tamper tests and restore with independent KEK path |
+| DB snapshot theft | per-version AES-GCM, layered root → organization KEK → project key → DEK wrapping, DB/backups encryption | tamper tests and restore with independent root-key recovery path |
 | Redis compromise/loss | no secret/root key payloads, ACL/TLS, TTL, PostgreSQL outbox and job source | Redis failover/loss recovery exercise |
 | Token theft/replay | high-entropy, short-lived scoped tokens; hashes at rest; revocation; secure cookie/CSRF controls | token lifecycle and session tests |
 | Log/trace leakage | body redaction, allowlisted attributes, no secret payload capture, access controls | sentinel secret leak test in telemetry pipeline |
-| KMS/key compromise | least privilege, scoped key refs, separation of duties, alerting, emergency rewrap/revoke plan | access policy review and key compromise runbook |
+| Root/org/project key compromise | scoped hierarchy and permissions, separate key versions, alerting, quarantine, rewrap/re-encrypt and credential rotation procedures | key-compromise exercise and independent recovery validation |
+| Audit history rewrite | append-only DB role, canonical hash chain, separately protected signing keys, signed external checkpoints; optional WORM archive | checkpoint verification against a separately retained copy; do not infer immutability from a DB-only chain |
 | Operator abuse | explicit audited break-glass roles, one-time bootstrap, least privilege, immutable release artifacts | administrative audit tests and release provenance |
 | Malicious rotation retry | durable state machine, idempotency keys, provider reconciliation | duplicate/crash/provider-timeout scenarios |
 | Kubernetes secret exposure | workload identity, namespaced RBAC, target policy, at-rest encryption in cluster | operator RBAC review and cluster integration tests |
@@ -53,11 +54,11 @@ Browser sessions use TLS-only secure cookies, HttpOnly, SameSite and CSRF defens
 
 Security events include authentication success/failure, secret value read, metadata changes, version create/rollback/delete, policy/member/token changes, key lifecycle, rotation and dynamic lease issue/revoke, operator sync, recovery and administrative actions. Events include actor/type, organization, action, stable resource identifier, outcome, timestamp, source/request/correlation metadata and schema version. Do not include secret values, credentials, request/response bodies, private key material or raw tokens.
 
-Authorization denials and failed authentication are audit events with safe reason codes. Secret retrieval must have a durable audit record before plaintext is released; otherwise fail closed. Audit and business mutations should commit atomically when both are in PostgreSQL. Audit writers are append-only to runtime role; privileged retention/export is separately controlled. Define tamper-evidence and retention in ADR-0006 before coding.
+Authorization denials and failed authentication are audit events with safe reason codes. Secret retrieval must have a durable audit record before plaintext is released; the current recommendation is to fail closed if it cannot be committed. Audit and business mutations should commit atomically when both are in PostgreSQL. Audit writers are append-only to runtime role; privileged retention/export is separately controlled. Events are chained per organization; periodically signed checkpoints use keys and access controls separate from data-encryption keys. Export checkpoint copies independently; optional WORM storage can retain them and audit exports. Hash chaining alone does not guarantee immutability. Audit outage/break-glass availability behavior remains an explicit implementation policy to confirm in ADR-0006.
 
 ## Incident response and abuse cases
 
-Prepare runbooks for leaked machine token, suspected DB exfiltration, KMS compromise, malicious insider, audit integrity failure, Redis outage, corrupted ciphertext, failed key rotation and lost key material. Revoke sessions/tokens and disable affected integrations; preserve forensic metadata without copying secret content into tickets. Key compromise may require re-encryption and credential rotation; key loss may be unrecoverable. Recovery runbooks and customer responsibilities must state this plainly.
+Prepare runbooks for leaked machine token, suspected DB exfiltration, root/org/project key compromise, audit signature/checkpoint failure, malicious insider, Redis outage, corrupted ciphertext, failed key rotation and lost key material. Revoke sessions/tokens and disable affected integrations; preserve forensic metadata without copying secret content into tickets. Root key compromise can expose all organization/project key records accessible to that root. Organization KEK compromise is scoped to that organization's project keys; project key compromise is scoped to that project's DEKs, subject to what the attacker can unwrap. Rewrap protects future storage after containment but does not undo plaintext or keys already copied. Affected actual credentials may need rotation. Key loss may be unrecoverable. Recovery runbooks and customer responsibilities must state this plainly.
 
 ## Phase 2 security gates
 

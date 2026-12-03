@@ -1,20 +1,29 @@
 # ADR-0005: Tenant isolation and key scope
 
-- **Status:** Approval required on key isolation boundary
+- **Status:** Accepted
 - **Date:** 2026-12-04
+- **Decision owner:** Product owner
 
 ## Context
 
 Every request must enforce organization boundaries in application policy and data queries. Cryptographic scope determines blast radius, KMS cost and recovery complexity.
 
-## Proposed baseline
+## Decision
 
-Use organization ownership on every tenant row, composite foreign keys, explicit org-scoped SQL predicates, and authorization in every use case. Optionally add RLS as defense in depth with a non-owner runtime role; do not rely on RLS alone. Use a project-scoped logical KEK boundary and a fresh DEK per secret version. AAD binds every ciphertext to org, project, environment, secret and version.
+Use organization-level KEKs, project-level encryption keys, and a unique DEK for each secret version. The hierarchy is:
 
-## Approval required
+```text
+Root key / provider KEK
+  └── organization KEK
+       └── project encryption key
+            └── per-secret-version DEK
+                 └── AES-256-GCM ciphertext
+```
 
-Choose whether a project-scoped KEK is acceptable at launch or each organization must have a distinct KEK (or customer-controlled key) from day one. Project scope reduces blast radius and simplifies policy; organization scope better matches tenant independence and KMS billing/admin expectations. The recommendation is project-scoped wrapping keys with per-org separation available through key-provider mapping, pending product/security approval. Also confirm whether RLS is a launch requirement or optional defense in depth.
+The local provider wraps organization KEKs with a versioned root key, organization KEKs wrap project keys, and project keys wrap version DEKs. External KMS/HSM providers may implement these wrapping steps with provider-managed keys, provided the adapter preserves scope, key-version metadata and recovery semantics without exporting non-exportable keys. Rotation and recovery are independently tracked at organization and project scope. Root-key rotation is also supported. A DEK is never shared between logical secret versions; cryptographic re-encryption of a version uses a fresh DEK and records a new immutable envelope revision.
+
+Use organization ownership on every tenant row, composite foreign keys, explicit organization-scoped SQL predicates, and backend authorization in every use case. RLS may be added as defense in depth with a non-owner runtime role; it is not the only isolation control. AAD binds each encrypted envelope to organization, project, environment, secret, secret version and envelope format/revision.
 
 ## Consequences
 
-Changing KEK scope after data exists requires key rewrap and careful tenant migration. This decision affects schema, provider interface, KMS permissions, backups and isolation tests.
+The hierarchy has more metadata and rotation work than a single global key, but limits routine key administration and compromise scope to an organization or project. Provider adapters must support the required hierarchy or map logical levels safely. Changing scope after data exists requires rewrap and verified recovery. RLS remains an implementation choice, but tenant-scoped application queries and relational constraints are required.

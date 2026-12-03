@@ -1,35 +1,53 @@
 # Disaster recovery architecture
 
-**Status:** Phase 0 proposal. Customer-specific RPO/RTO targets are unresolved operational inputs and must be set before production deployment.
+**Status:** Revised Phase 0 architecture. Customer-specific RPO/RTO targets remain deployment inputs and must be defined before production.
 
 ## Recoverable state
 
-PostgreSQL contains durable tenant metadata, encrypted secret versions, wrapped DEKs, key references, policy, job/outbox state, audit records and recovery catalog. Redis contains reconstructible cache and queue delivery state; it is not a required backup source for durable jobs. KEKs are outside PostgreSQL and must have an independent provider recovery path. Kubernetes CRDs and target Secrets are restored through Kubernetes backup and/or reconciliation; Rivergate cannot recover values from a cluster after source data and keys are lost.
+PostgreSQL contains tenant metadata, encrypted secret-version envelopes, wrapped organization/project keys, key references, policy, job/outbox state, audit records/checkpoints and recovery catalog. Redis contains reconstructible cache and queue delivery state; it is not a required backup source for durable jobs. Local root-key versions and audit checkpoint signing-key versions are held outside PostgreSQL and Redis. A database backup without the required local root/provider keys and signing trust material is incomplete.
 
-## Backup design
+The hierarchy is root key → organization KEK → project encryption key → unique per-version DEK → ciphertext. Organization and project keys are persisted only in wrapped form. The separately protected audit signing key is not derived from or reused as a data-encryption key. Kubernetes CRDs and target Secrets require a separate cluster recovery plan; target Secret backups contain sensitive plaintext.
 
-- PostgreSQL: encrypted base backups plus continuous WAL/PITR where required; capture schema/migration version and consistency metadata. Protect backup encryption keys independently.
-- Key provider: enable provider-native key redundancy/version retention and recovery controls; export/protect software-managed key material only through approved recovery ceremony. A DB backup without decrypt-capable keys is not recoverable.
-- Configuration: backup non-secret config, deployment/chart version, identity-provider metadata and key references separately from secret material. Protect credentials through the external secret system.
-- Redis: persistence can speed restart but is not the only job recovery mechanism. Rebuild streams from PostgreSQL outbox/reconciliation.
-- Kubernetes: back up CRDs and deployment config; Kubernetes Secret backup is sensitive plaintext and must be encrypted and separately access-controlled.
+## Backup and custody requirements
+
+- **PostgreSQL:** encrypted base backups plus continuous WAL/PITR where required; capture schema/migration version, restore point, and key IDs/versions in a manifest. Protect backup encryption keys independently.
+- **Local root keys:** maintain versioned, access-controlled recovery copies outside the database backup domain. Use a documented operator-controlled copy ceremony, separate storage/account/location, least privilege and any required quorum controls. Record key IDs/fingerprints, not key material, in the backup manifest. Never place the root key in the same backup archive as the DB or in the same unprotected storage boundary.
+- **Provider state:** for future KMS/HSM adapters, preserve key IDs, versions, policy/configuration, administrative recovery contacts and provider-native recovery settings. A provider key deleted or disabled may make all child records inaccessible.
+- **Audit signing keys:** back up or recover signing key versions independently from data-encryption root keys. Preserve public verification keys and exported signed checkpoints outside the Rivergate database. A checkpoint stored only in the database cannot prove that the entire checkpoint tail was not deleted.
+- **Configuration:** preserve non-secret deployment/config versions and key references separately from secret material. Protect provider credentials through the external secret system.
+- **Redis:** persistence can speed restart but is not the only job recovery mechanism. Rebuild streams from PostgreSQL outbox/reconciliation.
+- **Kubernetes:** back up CRDs and deployment configuration; Kubernetes Secret backup is plaintext-sensitive and must be encrypted, access-controlled and retention-bounded.
+
+Backups and key recovery copies must have separate access controls, integrity verification, retention and restore procedures. Operators must test recovering both the database and keys together. Store sanitized restore exercise metadata in the recovery catalog and export evidence outside the same failure domain.
 
 ## Restore sequence
 
-1. Declare incident, freeze destructive key cleanup/retention jobs, preserve forensic logs and identify recovery point.
-2. Restore PostgreSQL into an isolated environment and verify database integrity/schema/migration level.
-3. Re-establish key-provider access and validate that required KEK versions can unwrap sample DEKs. Do not expose traffic until keys are confirmed.
-4. Restore/rotate configuration and identity-provider connectivity; create fresh runtime credentials.
-5. Rebuild Redis operational structures from durable outbox/job rows and expire stale leases.
-6. Start workers in safe paused/reconciliation mode, inspect pending/uncertain external side effects, then resume idempotent work.
-7. Validate secret decryption and AAD for a sampled set across tenants/versions, audit chain/checkpoints, policy decisions and API readiness.
-8. Restore dashboard/operator connectivity and verify a non-production workload sync before resuming broad traffic.
-9. Record actual recovery point/time, data gaps, unresolved jobs, integrity checks and customer notifications.
+1. Declare incident, suspend key destruction, retention purges, and rotation jobs that could complicate recovery; preserve forensic evidence and establish a trusted recovery environment.
+2. Restore exact required local root-key versions or establish external provider access and key versions. Confirm signing-key/public-verification-key availability for audit validation. Do not restore keys into application images or logs.
+3. Restore PostgreSQL into an isolated environment and verify integrity, schema/migration level, backup manifest, key IDs and organization/project key record counts.
+4. Verify key hierarchy on a sample across organizations and projects: root unwraps organization KEKs; organization KEKs unwrap project keys; project keys unwrap DEKs; AES-GCM tags and AAD validate. Never expose traffic until this passes.
+5. Verify audit chains against the latest independently retained signed checkpoints. Report missing, altered or uncheckpointed ranges; do not silently reset or regenerate the chain. Re-establish checkpoint signing access separately.
+6. Restore/rotate identity-provider and service credentials. Revoke credentials suspected compromised in the incident.
+7. Rebuild Redis operational structures from PostgreSQL outbox/job rows and expire stale leases.
+8. Start workers paused or in reconciliation mode. Inspect external side effects and uncertain operations, then resume idempotently.
+9. Restore dashboard/operator connectivity and validate a non-production workload sync before broad traffic resumes.
+10. Record actual recovery point/time, integrity results, key versions restored, data gaps, unresolved jobs and customer notifications.
 
-## Key loss and compromise
+## Key loss
 
-If a required KEK is permanently lost and no valid recovery copy exists, ciphertext may be unrecoverable. This is not solvable by restoring PostgreSQL. Customer-managed key deletion policies and recovery responsibilities must be explicit. On suspected compromise, restrict/revoke provider access, preserve audit evidence, rotate affected application credentials, rewrap or re-encrypt where warranted, and verify backups. Emergency revocation can conflict with historical decryptability; the authorized incident procedure must define the priority.
+If a required root key version is permanently lost and no valid recovery copy/provider path exists, child organization/project keys and their ciphertext may be unrecoverable. If an organization KEK is lost, affected projects may be unrecoverable; if a project key is lost, that project's wrapped DEKs may be unrecoverable. This is not solved by restoring PostgreSQL. A backup is not declared recoverable until the key hierarchy and representative secret envelopes decrypt in an isolated restore exercise.
+
+## Key compromise and containment
+
+1. Identify compromised key scope/version and whether an attacker could also access application memory, key files, provider credentials, DB backups or signing keys.
+2. Restrict/disable affected key use while preserving evidence. Avoid deleting old versions until recovery, forensics and rewrap scope are understood.
+3. Establish a new trusted key version through a controlled ceremony. If root is compromised, assume every child key accessible to that root may be exposed; if organization/project is compromised, scope analysis accordingly.
+4. Rewrap affected child keys under the new parent key. This protects current database representation but does not revoke copies or undo previous plaintext disclosure.
+5. If DEKs or ciphertext/plaintext may have been exposed, re-encrypt affected logical secret versions with fresh DEKs and new immutable envelope revisions. Preserve logical version history and audit the migration.
+6. Rotate actual passwords, API tokens, certificates and dynamic provider credentials whose values may have been exposed. Key rotation alone does not rotate the credentials stored as secret values.
+7. Rotate/replace audit signing keys separately if affected; verify all signed checkpoints with unaffected public keys or alternate trusted records. Export new checkpoints to an independent sink.
+8. Validate all rewrap/re-encryption counts, samples, permissions, audit evidence and restore points before declaring containment complete.
 
 ## Verification and targets
 
-Production deployments define and publish RPO, RTO, backup retention, geographic scope, failover ownership, key recovery custodians, and customer/operator responsibilities. Perform scheduled restore exercises into an isolated account/cluster and test both data recovery and key recovery. A backup job marked successful is not sufficient evidence. Store exercise metadata and sanitized result in PostgreSQL and export evidence outside the same failure domain.
+Production deployments define and publish RPO, RTO, backup retention, geographic scope, failover ownership, key recovery custodians, checkpoint cadence, external checkpoint destination, and customer/operator responsibilities. Perform scheduled isolated restores covering database, local/provider key recovery, audit checkpoint verification and worker reconciliation. A backup job marked successful is not sufficient evidence. An independent reviewer should witness at least one recovery/key ceremony before production claims are made.

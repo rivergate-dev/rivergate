@@ -1,6 +1,6 @@
 # Rivergate architecture overview
 
-**Status:** Phase 0 proposal. This workspace had no existing source tree or Git repository when this document was written. Design decisions marked **Approval required** must be reviewed before the affected implementation starts.
+**Status:** Phase 0 security decisions incorporated and internally reviewed; product-owner review pending. This workspace had no existing source tree or Git repository when this document was written. No Phase 1 implementation has started.
 
 ## Product shape
 
@@ -30,7 +30,7 @@ flowchart LR
   CRYPTO --> KMS[External KMS / HSM / local provider]
 ```
 
-The KMS/HSM provider may be remote and is a separate trust boundary. The local software provider, if offered, is unlocked by key material provisioned outside the database and process image. Its provisioning method is an approval gate in [ADR-0003](../decisions/0003-key-custody-and-bootstrap.md).
+The KMS/HSM provider may be remote and is a separate trust boundary. The initial Rivergate-managed local provider uses an explicitly provisioned root-key file outside PostgreSQL, Redis and the process image. Root key material is never persisted in either database. The hierarchy and approved local custody model are documented in [ADR-0003](../decisions/0003-key-custody-and-bootstrap.md), [ADR-0005](../decisions/0005-tenant-isolation.md), and [key lifecycle procedures](key-lifecycle.md).
 
 ## Component boundaries
 
@@ -57,13 +57,13 @@ Domain packages depend on interfaces, not concrete adapters. `crypto` remains in
 
 1. Authenticate the caller and resolve organization, project, environment, and action.
 2. Authorize on the backend; validate path and payload size/type.
-3. In a transaction, allocate the next version, create a fresh random 256-bit DEK, encrypt the value with AES-256-GCM and canonical AAD, wrap the DEK through the configured key provider, insert ciphertext and metadata, advance the secret's current-version pointer, and append the audit event.
+3. Resolve the organization KEK and project encryption key, allocate the next version, create a fresh random 256-bit DEK, encrypt the value with AES-256-GCM and canonical AAD, wrap the DEK through the project key, persist ciphertext and wrapped key metadata, advance the secret's current-version pointer, and append the audit event.
 4. Commit. Return metadata and version identifier only. Never echo secret contents in response, logs, error text, events, or telemetry.
 
 ### Secret read
 
 1. Authenticate and authorize against the exact resource and requested version.
-2. Durably record a successful or denied retrieval audit event before returning any plaintext. If required audit persistence fails, fail closed for secret disclosure.
+2. Durably record a successful or denied retrieval audit event before returning any plaintext. Current recommendation is to fail closed for secret disclosure if the audit event cannot be committed; confirm outage/break-glass behavior before implementing the audit path.
 3. Fetch only the authorized encrypted version, unwrap its DEK via the key provider, verify AAD and GCM tag, and return the value over TLS with `Cache-Control: no-store`.
 4. Scrub transient byte buffers where practical; Go does not guarantee reliable zeroization of all copies. Bound response sizes and avoid shared caches.
 
@@ -122,4 +122,4 @@ Start the Go modules and independent build targets in Phase 1. The operator can 
 
 ## Open decisions
 
-See [decision register](../decisions/README.md). No unresolved choice should be hidden in an implementation default. In particular, key custody/bootstrap, tenant key isolation, and audit integrity/retention must be explicitly approved before their implementation.
+See [decision register](../decisions/README.md). The product owner has selected local root-key custody initially, organization-level KEKs, project-level encryption keys, unique DEKs per secret version, and hash-chained audit records with separately signed checkpoints. These are reflected in the accepted ADRs. Remaining policy details include audit outage/break-glass behavior, audit retention, checkpoint cadence/sink configuration and customer RPO/RTO. Phase 1 remains stopped pending review of the revised security architecture as requested.

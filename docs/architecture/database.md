@@ -1,6 +1,6 @@
 # Database architecture
 
-**Status:** Phase 0 proposal.
+**Status:** Revised Phase 0 architecture; logical schema proposal.
 
 ## Principles
 
@@ -21,8 +21,9 @@ The list is conceptual; normalize only where it supports constraints and access 
 | `projects` | `id`, `organization_id`, slug, state; `UNIQUE(organization_id,id)` and scoped slug uniqueness |
 | `environments` | `id`, org/project IDs, slug, policy settings; composite FK `(org,project)` |
 | `secrets` | `id`, org/project/env IDs, normalized name/path, description, tags JSONB, type, expiry, current version number, deleted timestamp; unique path within env |
-| `secret_versions` | `id`, org/project/env/secret IDs, monotonic version, ciphertext, nonce, algorithm, wrapped DEK, KEK/provider key ref and version, format version, AAD format version, created-by, created-at; immutable after insert |
-| `key_records` | non-secret key metadata: provider, external key reference, scope, lifecycle state, key version, timestamps; no plaintext key material |
+| `secret_versions` | `id`, org/project/env/secret IDs, monotonic logical version, created-by/time and immutable user-visible version metadata |
+| `secret_version_envelopes` | immutable envelope revision ID, secret-version ID, ciphertext, nonce, algorithm, wrapped DEK, project/org/root key IDs and versions, parent-wrap metadata, crypto/AAD format versions, created-at; one active revision pointer per logical version |
+| `key_records` | non-secret key metadata and wrapped child key bytes for organization KEKs/project keys: provider, parent key ID/version, scope, key ID/version, wrapped key material, lifecycle state and timestamps; never plaintext root/KEK/project key material |
 | `policy_bindings` | org, scope type/id, principal type/id, role/policy id, conditions version; indexed by tenant and principal |
 | `machine_identities` | org/scope, name, issuer/audience/config, status, expiry policy |
 | `access_tokens` | identity, token hash/verifier, scope, created/expiry/revocation metadata; never raw token |
@@ -32,23 +33,25 @@ The list is conceptual; normalize only where it supports constraints and access 
 | `outbox_events` | job/event ID, version, destination, created/delivered time, attempts; payload non-sensitive |
 | `dynamic_secret_leases` | provider reference, principal, resource, expiry/renew/revoke state; do not store returned credential plaintext |
 | `integrations` | scoped adapter config; credential references are encrypted using the same envelope service or external secret reference |
-| `audit_heads` | per-chain current sequence/hash with concurrency control |
-| `audit_events` | immutable tenant, actor, action, resource, timestamp, outcome, source, correlation ID, previous/event hash, schema version; no secret values |
-| `recovery_metadata` | backup catalog, key reference/version, verification state, restore exercise metadata; no root key |
+| `audit_heads` | per-organization chain current sequence/hash with concurrency control |
+| `audit_events` | immutable tenant, actor, action, resource, timestamp, outcome, source, correlation ID, chain sequence, previous/event hash, schema version; no secret values |
+| `audit_checkpoints` | organization/chain ID, covered sequence range, head hash, timestamp, event/hash schema version, signature, signing key ID/version, export state; signature is independently verifiable |
+| `recovery_metadata` | backup catalog, root/org/project key reference/version, verification state, restore exercise metadata; no plaintext root or child keys |
 | `idempotency_records` | principal/scope/key, request fingerprint, response metadata, status and expiry; never raw secret response |
 
 ### Secret version constraints
 
 - A secret belongs to exactly one org, project, and environment; composite FKs enforce the hierarchy.
 - `UNIQUE(secret_id, version)` and monotonic version allocation under row lock/serializable update.
-- Secret version ciphertext, nonce, wrapped DEK, crypto identifiers and actor/time are immutable. A rollback inserts a new version using the selected historical plaintext after decrypt/reauthorize; it does not move the current pointer backward or mutate history.
+- Logical secret version values are immutable. Each version has one active immutable crypto envelope revision. A rollback inserts a new logical version using the selected historical plaintext after decrypt/reauthorize; it does not move the current pointer backward or mutate user-visible history.
+- Ordinary parent-key rotation rewraps wrapped child-key records and envelope DEKs without changing ciphertext. A DEK/data re-encryption creates a new envelope revision with a fresh DEK; audit and retention rules determine how long the previous envelope is retained.
 - Store nonce separately or in a versioned binary envelope, but define one canonical encoding and validate lengths on read. AAD is reconstructed from persisted immutable identifiers and format version.
-- Current version pointer references a version of the same secret. Enforce with a deferred composite FK or transaction invariant.
+- Current version pointer references a version of the same secret. The active envelope pointer references an envelope revision of that version. Enforce with deferred composite FKs or transaction invariants.
 - Deletes are soft-delete/retention state transitions until the configured purge workflow removes ciphertext and related metadata. Key destruction can make retained ciphertext unrecoverable, so coordinate it with retention policy.
 
 ## Indexes and access patterns
 
-Index organization memberships by `(user_id, organization_id, status)`; project/environment lists by `(organization_id, parent_id, slug)`; secrets by `(organization_id, environment_id, normalized_path)` and `(organization_id, environment_id, updated_at DESC, id)`; versions by `(organization_id, secret_id, version DESC)`; policy bindings by `(organization_id, principal_type, principal_id)`; jobs by `(state, available_at)` and `(lease_expires_at)`; outbox by `(delivered_at, created_at)`; audit by `(organization_id, created_at DESC, id)` and chain sequence. Use partial indexes for active jobs and non-revoked tokens. Avoid indexing ciphertext or high-cardinality tags unless measured.
+Index organization memberships by `(user_id, organization_id, status)`; project/environment lists by `(organization_id, parent_id, slug)`; secrets by `(organization_id, environment_id, normalized_path)` and `(organization_id, environment_id, updated_at DESC, id)`; versions/envelopes by `(organization_id, secret_id, version DESC)` and `(secret_version_id, revision DESC)`; key records by `(organization_id, project_id, key_type, key_version)`; policy bindings by `(organization_id, principal_type, principal_id)`; jobs by `(state, available_at)` and `(lease_expires_at)`; outbox by `(delivered_at, created_at)`; audit by `(organization_id, created_at DESC, id)` and chain sequence; checkpoints by `(organization_id, chain_id, covered_sequence DESC)`. Use partial indexes for active jobs and non-revoked tokens. Avoid indexing ciphertext or high-cardinality tags unless measured.
 
 Use cursor pagination over a stable `(created_at,id)` or `(updated_at,id)` ordering. Query plans and pool limits should be measured under realistic multi-tenant data volumes before broad indexes are added.
 
@@ -60,7 +63,7 @@ PostgreSQL Row Level Security (RLS) may be added as defense in depth using trans
 
 ## Transactions and locking
 
-Use short transactions and bounded lock scopes. Secret version allocation locks only the target secret row or uses atomic increment and unique constraint retry. Policy changes and key state transitions use optimistic version columns. Audit chain append serializes on the appropriate head row; chain granularity and write throughput require explicit decision. Never hold a DB transaction open while waiting on unbounded KMS/network/provider calls.
+Use short transactions and bounded lock scopes. Secret version allocation locks only the target secret row or uses atomic increment and unique constraint retry. Policy changes and key state transitions use optimistic version columns. Per-organization audit chain append serializes on its head row. Never hold a DB transaction open while waiting on unbounded KMS/network/provider calls. Key wrapping calls happen outside transactions when safe; state transitions reserve and finalize work durably.
 
 Migrations are forward-only in normal deploy. Use expand/contract for schema changes: add compatible schema, deploy readers/writers, backfill in resumable batches, then remove obsolete columns in a later release. For rollback, prefer application rollback while schema stays compatible; destructive migrations require backup and a documented restore path. Store migration checksum and release metadata.
 

@@ -1,23 +1,32 @@
 # ADR-0006: Audit integrity, retention and availability
 
-- **Status:** Approval required
+- **Status:** Accepted for integrity architecture; read availability and retention details remain open
 - **Date:** 2026-12-04
+- **Decision owner:** Product owner
 
 ## Context
 
-Audit events must be durable and tamper-evident, not ordinary logs. Secret retrieval needs an event before plaintext disclosure. A database administrator may be able to alter rows, and any hash chain stored only in that same database can be recomputed by a sufficiently privileged attacker.
+Audit events must be durable and tamper-evident, not ordinary logs. A hash chain stored only in PostgreSQL does not guarantee immutability: a sufficiently privileged database actor can rewrite a chain and its head. An independently verifiable checkpoint is needed to detect rewriting of already checkpointed history.
 
-## Proposed direction
+## Decision
 
-Append events transactionally with state changes. For sensitive reads, persist the event before returning the value; fail closed if that persistence is unavailable. Store immutable event fields, per-chain sequence, previous hash and event hash. Add signed/checkpointed chain heads exported to a separately controlled destination or customer-controlled archive to make privileged DB rewriting detectable. Keep audit payloads free of secret values and tokens. Runtime DB role can insert/read but not update/delete audit rows; retention/export role is separate and audited.
+Store append-only audit records in PostgreSQL. Canonically serialize versioned event fields and chain them with a cryptographic hash per organization. Append events in the same PostgreSQL transaction as the associated state change where possible. Secret retrieval records a durable event before plaintext is released; the architecture currently recommends failing closed if that write cannot be committed, subject to availability policy confirmation before implementation.
 
-## Approval required
+Periodically sign each organization's checkpoint (chain identifier, covered sequence range, head hash, timestamp, event/hash schema version) using a signing key protected separately from data-encryption root keys. Store checkpoint metadata/signature in PostgreSQL and export signed checkpoints to an independently controlled destination. Optional external WORM storage may retain checkpoints and audit exports. Verification keys and checkpoint copies must be available outside the database being verified.
 
-1. **Availability:** confirm fail-closed secret retrieval when durable audit write fails. Recommendation: yes.
-2. **Integrity:** select hash-chain only, or hash-chain plus signed external checkpoints. Recommendation: checkpoints for tamper evidence against DB admins.
-3. **Retention:** define default retention, customer-configurable range, export format and purge/legal-hold behavior. This may be jurisdiction/customer dependent and is not assumed here.
-4. **Throughput:** select per-organization serialized chain, sharded chain heads, or append batches. Start with per-organization chain unless measured load requires sharding; preserving a total organization ordering creates a serialization point.
+Runtime DB credentials may append/read audit rows but cannot update/delete them or modify chain heads except through the audited append path. Retention, export and legal-hold operations use separate privileged roles and are themselves audited. Audit payloads contain no secret values, credentials, request/response bodies, private key material or raw tokens.
+
+## Scope and limits
+
+Hash chaining detects changes only when compared with a trusted chain head/checkpoint. The chain alone does not prevent changes or prove immutability. A signed checkpoint stored only in the same database can be deleted; independent export is necessary to detect omission/truncation after the last externally retained checkpoint. WORM storage is optional in the product, but production deployments that require stronger evidence must configure an independent checkpoint destination and protect signing keys separately.
+
+## Open implementation details
+
+- **Read availability:** current recommendation is fail-closed secret retrieval if durable audit persistence fails. Confirm the operational policy and emergency break-glass behavior before the audit implementation; do not silently return plaintext without an audit record.
+- **Retention:** define default retention, customer-configurable range, export format and purge/legal-hold behavior before audit retention is implemented.
+- **Throughput:** begin with a per-organization serialized chain head for simple ordered verification; benchmark and define sharding/checkpoint batching before scaling beyond the serialization point.
+- **Checkpoint cadence and sink:** choose cadence, retry/backlog limits, formats and destination during the audit implementation milestone.
 
 ## Consequences
 
-Tamper evidence requires key custody and off-database checkpoint durability; it is not achieved by a hash column alone. Fail-closed semantics can reduce availability during audit storage incidents. Retention policy affects partitioning and compliance claims.
+Signed checkpoints require a separate key lifecycle, access policy and recovery procedure. Export failures must be visible and alertable; the maximum uncheckpointed window must be explicit. Fail-closed read behavior can reduce availability during audit outages. Optional WORM support must not be represented as enabled unless configured and verified.

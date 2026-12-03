@@ -1,6 +1,6 @@
 # Cryptographic architecture
 
-**Status:** Phase 0 proposal. This design is a system architecture, not a security certification. No implementation or cryptographic test has been run in this empty workspace.
+**Status:** Revised Phase 0 architecture. This design is not a security certification. No implementation or cryptographic test has been run.
 
 ## Goals and limits
 
@@ -8,42 +8,47 @@ Encrypt every secret value before it reaches PostgreSQL, Redis, logs, traces, ba
 
 ## Envelope format
 
-Each secret version gets a fresh random 32-byte DEK. Encrypt the serialized secret value using AES-256-GCM. Wrap the DEK under a project-scoped KEK via a configured provider. Persist only:
+Each logical secret version gets a fresh random 32-byte DEK. Encrypt the serialized secret value using AES-256-GCM. Wrap the DEK under a project-level encryption key. That project key is wrapped/protected by its organization-level KEK, which is protected by the configured root key or external provider. Persist only:
 
 - format and AAD schema versions;
 - cipher identifier (`AES-256-GCM` initially), nonce, ciphertext and GCM tag (tag may be encoded with ciphertext);
-- wrapped DEK, wrapping/provider key ID and immutable key version;
+- wrapped DEK, project-key ID/version and organization/root provider key IDs/versions needed to resolve the hierarchy;
 - secret, environment, project and organization IDs plus secret version ID needed to reconstruct AAD;
 - creation metadata, never secret content.
 
-Use a fresh DEK per secret version and a CSPRNG for DEK and nonce. Enforce exact key/nonce/tag lengths, bounded ciphertext size, and supported algorithm/format allowlists when reading. AES-GCM nonce reuse with the same key is catastrophic; one fresh DEK per version greatly reduces the risk, and implementation must still enforce a single encryption operation for each DEK. Use Go's vetted `crypto/aes` and `crypto/cipher` implementations; never write primitives or nonce construction by hand without a reviewed standard/library contract.
+Use a fresh DEK per secret version and a CSPRNG for DEK and nonce. A DEK is not reused across logical versions. If the ciphertext itself must be re-encrypted, generate a fresh DEK and record a new immutable envelope revision for that same logical version; retain the prior envelope only as required by the backup/recovery policy. Enforce exact key/nonce/tag lengths, bounded ciphertext size, and supported algorithm/format allowlists when reading. AES-GCM nonce reuse with the same key is catastrophic; one encryption per DEK is the invariant for each envelope. Use Go's vetted `crypto/aes` and `crypto/cipher` implementations; never write primitives or nonce construction by hand without a reviewed standard/library contract.
 
 Associated data is a deterministic, versioned, unambiguous binary encoding of: product/domain marker, organization ID, project ID, environment ID, secret ID, immutable version ID/number, and crypto-format version. Use length-prefixing or a canonical encoding, not string concatenation with separators. On decrypt, reconstruct from trusted persisted identifiers and reject any mismatch. AAD prevents ciphertext/wrapped DEK swapping across tenants, resources, and versions.
+
+Wrapped child keys also need authenticated context. Bind each wrapping operation to the parent and child key IDs/versions, organization/project scope, key purpose, and wrapping-format version using the provider's authenticated context or a vetted AEAD wrapping construction. Reject a wrapped key if its stored scope or parent/version metadata does not match that context.
 
 ## Key hierarchy and providers
 
 ```text
-Customer / Rivergate KEK (external KMS/HSM or approved software provider)
-  └── project KEK (provider key or key version metadata)
-       └── wrapped per-version DEK
-            └── AES-256-GCM ciphertext
+Root key (local protected key file initially; external KMS/HSM adapter later)
+  └── organization KEK (one scope per organization)
+       └── project encryption key (one scope per project)
+            └── unique DEK per secret version/envelope revision
+                 └── AES-256-GCM ciphertext
 ```
 
-The `KeyProvider` interface should expose narrowly scoped operations such as `Wrap(ctx, keyRef, plaintextDEK)` and `Unwrap(ctx, keyRef, wrappedDEK)`, plus capability metadata. A provider never receives secret plaintext. Do not make a generic `GetKey` API that exports non-exportable KMS material. Model provider error classes (permanent, retryable, revoked, throttled) without leaking values. Support envelope metadata for future provider/algorithm version migration.
+The `KeyProvider` interface should expose narrowly scoped operations for key creation/import, wrapping/unwrapping a child key, signing/verifying audit checkpoints where the provider supports it, and capability metadata. Separate data-key protection and audit-signing interfaces and key policies even if an HSM backs both. A provider never receives secret plaintext. Do not make a generic `GetKey` API that exports non-exportable KMS material. Model provider error classes (permanent, retryable, revoked, throttled) without leaking values. Support envelope metadata for future provider/algorithm version migration.
 
-The interface can accommodate Rivergate software-managed keys, customer-provided keys, AWS KMS, Google Cloud KMS, Azure Key Vault and HSMs, but each adapter must be validated against actual provider APIs, permissions, quotas, deletion and recovery behavior before claiming support. Cloud providers may wrap DEKs directly; project KEKs can be logical records mapped to provider key/version references rather than exported raw keys.
+The interface starts with Rivergate-managed local key custody. External KMS and HSM adapters are planned; each must be validated against actual provider APIs, permissions, quotas, deletion, multi-level wrapping and recovery behavior before claiming support. Provider-backed logical organization/project keys may map to provider key/version references without exporting raw material, if the adapter preserves independent rotation and recovery at each logical scope.
 
-Software-managed mode must not silently generate a root key in the database, image, environment dump, or container filesystem. Candidate bootstrap paths are an operator-mounted key file or an explicit operator-controlled key ceremony. The choice, backup/recovery process, multi-replica distribution, rotation and compromise response require approval (ADR-0003). For production, external KMS/HSM is the recommended default where available.
+The initial local provider uses an explicit operator-controlled bootstrap to provision a versioned root-key file outside PostgreSQL and Redis, with restrictive ownership/mode, atomic creation and no startup regeneration. Provision a protected recovery copy before production data is written. Multi-replica API/worker instances receive key versions via a protected file/secret mount. File permissions do not protect against host root; use host access controls and disk encryption. Never put root material in an image, plain Helm values, logs or environment dumps. External KMS/HSM adapters are future providers, not currently implemented features. Full procedure is in [key lifecycle and custody](key-lifecycle.md) and [ADR-0003](../decisions/0003-key-custody-and-bootstrap.md).
 
 ## Key lifecycle
 
-- **Create:** create/provider-register a new KEK version; record reference, scope, algorithm/capability and lifecycle state; never store its secret material in PostgreSQL.
-- **Normal KEK rotation:** add a new key version, keep old versions decrypt-capable, rewrap DEKs in resumable batches, verify decryptability and counts, then mark old versions retired after policy and backup retention permit. Rewrapping leaves ciphertext unchanged.
-- **DEK/data migration:** re-encrypt a secret version with a fresh DEK only when algorithm/data compromise or format migration requires it; preserve version history and audit every migration.
-- **Revoke/retire:** block new wraps under retired keys, preserve required unwrap operations for retained ciphertext, and require an explicit emergency process for compromise. Destroying an old key can render backups and historical versions unrecoverable.
-- **Recovery:** restore key references and key-provider access before ciphertext restore; document quorum/administrative recovery independent from application DB backups.
+- **Create:** bootstrap a root-key version; create organization KEKs and project encryption keys; record scope, version, provider and lifecycle metadata. Root and plaintext child-key material is never stored in PostgreSQL or Redis.
+- **Root rotation:** create a new root version, rewrap each organization KEK under it, verify, checkpoint progress, then retire the old root only after required backups and replicas can use the new version.
+- **Organization KEK rotation:** create a new organization KEK version, rewrap each project key in that organization, verify all projects and retained recovery points, then retire the old version by policy.
+- **Project-key rotation:** create a new project key version, rewrap all active DEKs for that project, verify decryptability and counts, then retire the old project key when backups no longer need it.
+- **DEK/data migration:** re-encrypt an affected secret version into a new immutable envelope revision with a fresh DEK only when compromise or format migration requires it; preserve logical secret version history and audit the migration.
+- **Revoke/retire:** block new wraps under retired keys, preserve required unwrap operations for retained ciphertext, and invoke the explicit compromise procedure when compromised. Destroying an old key can make live records and backups unrecoverable.
+- **Recovery:** restore exact key versions and provider access before restoring/serving ciphertext; validate organization and project hierarchy before exposing traffic.
 
-Rotation jobs store IDs/cursors only, use leases, checkpoint progress, and can be rerun safely. They must never make prior data inaccessible on ordinary rotation. Rewrap verify is decrypting with the new wrapped key and comparing expected version metadata; do not log DEKs or comparison material.
+Rotation jobs store IDs/cursors only, use leases, checkpoint progress, and can be rerun safely. They must never make prior data inaccessible on ordinary rotation. Rewrap verification unwraps each child key with the new parent version and validates its metadata; never log key bytes or comparison material. Detailed ordered steps and failure handling are in [key lifecycle and custody](key-lifecycle.md).
 
 ## Post-quantum scope
 

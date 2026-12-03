@@ -17,7 +17,7 @@ API and worker use the same released image with distinct commands where practica
 
 Provide a development/self-hosted Compose profile with API, worker, dashboard, PostgreSQL and Redis, named persistent volumes, health checks, private network, non-root containers, resource limits and a documented bootstrap process. Provide an external-dependency profile that accepts separately configured PostgreSQL and Redis endpoints and TLS. Publish an example `.env.example` containing no real credentials and fail closed when required secrets are absent. Local dev may generate disposable credentials only through an explicit dev-only command.
 
-Production Compose guidance must require TLS termination, backup and restore, external key custody or securely provisioned key files, firewalling, image pinning, and regular upgrades. Compose is not presented as HA.
+Production Compose guidance must require TLS termination, backup and restore, firewalling, image pinning, and regular upgrades. The initial local key provider uses a separately mounted protected root-key directory shared only with API/worker identities; it must not be mounted into PostgreSQL, Redis, dashboard, or operator containers. External KMS/HSM may be added through a validated provider adapter. Compose is not presented as HA.
 
 ## Helm/Kubernetes
 
@@ -25,7 +25,7 @@ Chart provides API Deployment/Service, worker Deployment, dashboard Deployment/S
 
 PostgreSQL and Redis may be external or bundled as optional dependencies. Values must make each dependency independently configurable. For production HA, external managed databases are recommended; bundled subcharts are an operational convenience, not an implicit production architecture. NetworkPolicy restricts API/worker to required endpoints. Ingress TLS and internal TLS configuration are explicit.
 
-Use Kubernetes Secret, external-secrets mechanism, CSI driver, workload identity, or KMS integration to supply sensitive configuration. Do not place key material in plain Helm values, rendered ConfigMaps, image layers, or Git. Avoid chart hooks that permanently mutate data before application readiness. Upgrade docs describe CRD/schema/app ordering and rollback boundaries.
+Use Kubernetes Secret, external-secrets mechanism, CSI driver, workload identity, or KMS integration to supply sensitive configuration. For the initial local key provider, mount versioned root-key files read-only to API and worker pods only, with restrictive permissions and deployment-managed access. If Kubernetes Secrets carry root-key files, require encryption at rest for etcd and tightly restricted read permissions; prefer an external secret/CSI mechanism where available. Do not place key material in plain Helm values, rendered ConfigMaps, image layers, or Git. Avoid chart hooks that permanently mutate data before application readiness. Upgrade docs describe CRD/schema/app ordering and rollback boundaries.
 
 ## High availability
 

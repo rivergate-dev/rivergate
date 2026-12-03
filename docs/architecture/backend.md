@@ -1,6 +1,6 @@
 # Backend architecture
 
-**Status:** Revised design; Phase 1 foundation is being implemented.
+**Status:** Revised design; Phase 1 engineering foundation complete and runtime-verified.
 
 ## Runtime topology
 
@@ -8,7 +8,7 @@ The root Go module is `github.com/rivergate-dev/rivergate` and uses `cmd/server`
 
 The foundation uses Go 1.27, [`chi` v5.4.0](https://github.com/go-chi/chi/releases) for routing, [`pgx` v5.13.0](https://github.com/jackc/pgx/blob/master/CHANGELOG.md)/`pgxpool` for PostgreSQL, and [`go-redis` v9.24.1](https://github.com/redis/go-redis/releases) for Redis. Dependencies are pinned in `go.mod` and `dashboard/package-lock.json`. These versions were selected from upstream release information; update them through routine dependency review. Use Go `slog` for structured logs. Use explicit interfaces around infrastructure at module boundaries, without abstracting every query or adding a generic repository framework.
 
-## Phase 1 implementation status
+## Phase 1 implementation status: complete
 
 - `internal/config` loads defaults, a strict JSON config file and environment overrides; password values come from protected files and are excluded from config logging. Production rejects database TLS modes below `verify-ca`.
 - `internal/platform/postgres` creates a bounded `pgxpool`; `internal/platform/redispool` provides a Redis client and ping adapter. The API and worker expose `/health/live` and `/health/ready`.
@@ -19,7 +19,7 @@ The foundation uses Go 1.27, [`chi` v5.4.0](https://github.com/go-chi/chi/releas
 - `dashboard/` initializes React, TypeScript, Vite, Tailwind, TanStack Query, React Router, shadcn/ui configuration, ESLint and Vitest.
 - CI runs Go tests/vet/build, dashboard lint/tests/build and Compose configuration validation.
 
-This status describes foundation scope only. No authentication, authorization policies, secret storage, key provider, audit engine or durable queue is implemented yet.
+The developer ran the PostgreSQL/Redis integration target successfully and reported healthy PostgreSQL, Redis, API, worker and dashboard containers. This status describes foundation scope only. No authentication, authorization policies, secret storage, key provider, audit engine or durable queue is implemented yet.
 
 ## Dependency direction
 

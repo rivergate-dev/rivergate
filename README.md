@@ -21,9 +21,9 @@ make up
 
 See [local development](docs/operations/development.md) for prerequisites, configuration, tests, migrations and cleanup.
 
-## Phase 1 status
+## Phase 1 status: complete
 
-Implemented foundation: Go module and process layout, validated JSON/environment configuration, PostgreSQL and Redis clients, checksummed SQL migration runner, structured logging, sanitized error handling, liveness/readiness endpoints, React dashboard shell, Docker Compose development environment, CI checks and unit/integration test scaffolding.
+Implemented and runtime-verified foundation: Go module and process layout, validated JSON/environment configuration, PostgreSQL and Redis clients, checksummed SQL migration runner, structured logging, sanitized error handling, liveness/readiness endpoints, React dashboard shell, Docker Compose development environment, CI checks and unit/integration test scaffolding. PostgreSQL/Redis integration tests passed, and the API, worker, PostgreSQL, Redis and dashboard containers reported healthy in the local Compose run.
 
 Not implemented in Phase 1: authentication, tenant/domain APIs, secret storage, key-provider implementation, audit engine, durable job handlers, Kubernetes Operator, production Helm charts, or production-readiness guarantees.
 

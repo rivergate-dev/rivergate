@@ -1,6 +1,6 @@
 # Rivergate architecture overview
 
-**Status:** Phase 0 security decisions accepted; Phase 1 engineering foundation is underway. The initial workspace contained only architecture documents; the repository is now initialized with foundation code and tooling.
+**Status:** Phase 0 security decisions accepted; Phase 1 engineering foundation complete and runtime-verified. The initial workspace contained only architecture documents; the repository now has foundation code and tooling.
 
 ## Product shape
 
@@ -110,7 +110,7 @@ Start the Go modules and independent build targets in Phase 1. The operator can 
 | Phase | Scope | Exit evidence |
 |---|---|---|
 | 0 Architecture | this design, ADRs, data and trust boundaries, unresolved decisions | security/key custody and tenant boundary approvals recorded |
-| 1 Foundation | **In progress:** repo, config, PG/Redis clients, migrations, API/worker shells, CI, Compose, health, dashboard and tests | local Compose start and PostgreSQL/Redis integration checks verified |
+| 1 Foundation | **Complete:** repo, config, PG/Redis clients, migrations, API/worker shells, CI, Compose, health, dashboard and tests | developer-reported PostgreSQL/Redis integration passed; all Compose services reported healthy |
 | 2 Security foundation | key provider, envelope crypto, identity, policy, tenant isolation, audit | crypto and authorization reviews; negative tenant and disclosure tests |
 | 3 Core secrets | org/project/env, metadata, immutable versions, read/write/rollback | API contract and transaction invariants covered |
 | 4 Delivery clients | OpenAPI, CLI, SDK, token lifecycle | clients use public API and documented auth |

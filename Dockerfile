@@ -1,4 +1,4 @@
-FROM golang:1.27.4-alpine3.22 AS build
+FROM golang:1.27.4-alpine3.24 AS build
 
 WORKDIR /src
 RUN apk add --no-cache ca-certificates git
@@ -10,7 +10,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/rivergate-server .
  && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/rivergate-worker ./cmd/worker \
  && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/rivergate-migrate ./cmd/migrate
 
-FROM alpine:3.22
+FROM alpine:3.24
 RUN apk add --no-cache ca-certificates wget \
  && addgroup -S -g 10001 rivergate \
  && adduser -S -D -H -u 10001 -G rivergate rivergate

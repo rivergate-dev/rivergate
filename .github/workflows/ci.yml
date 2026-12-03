@@ -51,4 +51,3 @@ jobs:
       - uses: actions/checkout@v7
       - run: ./scripts/dev-init.sh
       - run: docker compose config --quiet
-

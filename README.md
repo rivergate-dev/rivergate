@@ -1,10 +1,10 @@
 # Rivergate
 
-Rivergate is an open-source secrets management platform. The repository is at the Phase 1 engineering foundation milestone; product features are built incrementally after their security architecture is reviewed.
+Rivergate is an open-source secrets management platform. Phase 1 is complete. Phase 2 security foundations are implemented and awaiting developer verification and independent security review; core secret APIs have not started.
 
 ## Repository layout
 
-- `cmd/server`, `cmd/worker`, `cmd/migrate`: independent Go process entry points.
+- `cmd/server`, `cmd/worker`, `cmd/migrate`, `cmd/root-keygen`, `cmd/audit-keygen`, `cmd/bootstrap-admin`: Go process and explicit credential provisioning commands.
 - `internal/`: configuration, platform adapters, health routes and application process shells.
 - `internal/platform/migrations/sql`: ordered, embedded PostgreSQL migrations.
 - `dashboard/`: React, TypeScript, Vite, Tailwind CSS, TanStack Query and routing foundation.
@@ -25,8 +25,14 @@ See [local development](docs/operations/development.md) for prerequisites, confi
 
 Implemented and runtime-verified foundation: Go module and process layout, validated JSON/environment configuration, PostgreSQL and Redis clients, checksummed SQL migration runner, structured logging, sanitized error handling, liveness/readiness endpoints, React dashboard shell, Docker Compose development environment, CI checks and unit/integration test scaffolding. PostgreSQL/Redis integration tests passed, and the API, worker, PostgreSQL, Redis and dashboard containers reported healthy in the local Compose run.
 
-Not implemented yet: authentication, tenant/domain APIs, secret storage, key-provider implementation, durable job handlers, Kubernetes Operator, production Helm charts, external checkpoint export/WORM storage, or production-readiness guarantees. Phase 2 audit code supplies a fail-closed read gate, but no secret endpoint exists yet to call it.
+## Phase 2 status: implementation complete; verification and review pending
 
-The Phase 2 audit slice implements PostgreSQL append-only audit events, hash chaining, a fail-closed secret-read gate, and signed checkpoints. Secret reads must fail closed if their audit event cannot be durably committed. Phase 2 does not include break-glass; any future capability requires a separate security design and explicit authorization.
+Implemented foundations include AES-256-GCM envelopes and canonical AAD, versioned local root-key custody, wrapped organization/project key hierarchy, OIDC human sign-in, one-time local bootstrap, hashed sessions and CSRF verifiers, tenant memberships and default-deny authorization, and append-only hash-chained audit records with signed checkpoints. No secret-value endpoint exists yet; future reads must use the audit gate and must not return bytes before the matching event commits durably.
 
-Security architecture decisions are recorded in the [ADR register](docs/decisions/README.md). In particular, root key material is never stored in PostgreSQL or Redis; no root key is loaded by the Phase 1 processes.
+Phase 2 excludes machine identities, external KMS/HSM adapters, automated key rotation/rewrap, external checkpoint export/WORM integration, break-glass, secret APIs and production deployment guarantees. A future break-glass capability requires a separate security design and explicit authorization.
+
+For local OIDC setup, configure `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET_FILE`, and `OIDC_REDIRECT_URL`. Apply migrations, start the stack, then explicitly issue the initial administrator credential with `make bootstrap-admin`. It writes to `.dev/secrets/bootstrap_admin_token`; the credential is never printed. Sign in through `/auth/oidc/login`, then submit that value once to `POST /auth/bootstrap/claim` with the session CSRF token. See [human authentication and local bootstrap](docs/decisions/0008-human-authentication.md) and [development instructions](docs/operations/development.md).
+
+Security decisions are recorded in the [ADR register](docs/decisions/README.md). Root key material is never stored in PostgreSQL or Redis. Phase 3 must wait until the developer-run verification and independent security review are complete.
+
+See the [Phase 2 security foundation closeout](docs/architecture/phase-2-security-foundation.md) for implemented scope, limits and exit evidence.

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -68,6 +69,7 @@ func (s *Service) ReadSecret(ctx context.Context, event Event, read func(context
 	}
 	material, err := read(ctx)
 	if err != nil {
+		clear(material)
 		event.Outcome = "failure"
 		if auditErr := s.Record(ctx, event); auditErr != nil {
 			return nil, auditErr
@@ -90,9 +92,9 @@ func normalizeEvent(e Event) Event {
 		}
 	}
 	if e.OccurredAt.IsZero() {
-		e.OccurredAt = time.Now().UTC()
+		e.OccurredAt = time.Now().UTC().Truncate(time.Microsecond)
 	} else {
-		e.OccurredAt = e.OccurredAt.UTC()
+		e.OccurredAt = e.OccurredAt.UTC().Truncate(time.Microsecond)
 	}
 	if e.SourceIP != nil {
 		e.SourceIP = e.SourceIP.To16()
@@ -176,6 +178,22 @@ func (s *PostgresStore) Append(ctx context.Context, event Event) (resultErr erro
 			resultErr = errors.Join(resultErr, tx.Rollback(rollbackCtx))
 		}
 	}()
+	if err := s.AppendInTransaction(ctx, tx, event); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit audit event: %w", err)
+	}
+	return nil
+}
+
+// AppendInTransaction writes an audit event using the caller's PostgreSQL
+// transaction. The caller must commit that transaction before reporting success.
+func (s *PostgresStore) AppendInTransaction(ctx context.Context, tx pgx.Tx, event Event) error {
+	event = normalizeEvent(event)
+	if err := validateEvent(event); err != nil {
+		return err
+	}
 	// Secret reads require a commit acknowledged after the WAL flush.
 	if _, err := tx.Exec(ctx, `SET LOCAL synchronous_commit = on`); err != nil {
 		return fmt.Errorf("enable synchronous audit commit: %w", err)
@@ -221,11 +239,92 @@ func (s *PostgresStore) Append(ctx context.Context, event Event) (resultErr erro
 	if _, err := tx.Exec(ctx, `UPDATE audit_heads SET last_sequence = $2, last_hash = $3, updated_at = now() WHERE organization_id = $1`, event.Organization, sequence, hash[:]); err != nil {
 		return fmt.Errorf("advance audit chain head: %w", err)
 	}
+	return nil
+}
+
+// VerifyOrganization checks event ordering, canonical fields, previous hashes,
+// event hashes, and the current head from one repeatable-read snapshot.
+func (s *PostgresStore) VerifyOrganization(ctx context.Context, organization string) (resultErr error) {
+	if !identifierPattern.MatchString(organization) {
+		return ErrInvalidEvent
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return fmt.Errorf("begin audit verification: %w", err)
+	}
+	defer func() {
+		if resultErr != nil {
+			rollbackCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			resultErr = errors.Join(resultErr, tx.Rollback(rollbackCtx))
+		}
+	}()
+	rows, err := tx.Query(ctx, `SELECT event_id, organization_id, sequence, actor_type, actor_id,
+		action, resource_type, resource_id, outcome, request_id, host(source_ip),
+		occurred_at, previous_hash, event_hash, canonical_event
+		FROM audit_events WHERE organization_id = $1 ORDER BY sequence`, organization)
+	if err != nil {
+		return fmt.Errorf("read audit chain for verification: %w", err)
+	}
+	expectedPrevious := make([]byte, sha256.Size)
+	var expectedSequence int64
+	for rows.Next() {
+		var event Event
+		var sequence int64
+		var sourceIP sql.NullString
+		var previousHash, eventHash, storedCanonical []byte
+		if err := rows.Scan(&event.ID, &event.Organization, &sequence, &event.ActorType,
+			&event.ActorID, &event.Action, &event.ResourceType, &event.ResourceID,
+			&event.Outcome, &event.RequestID, &sourceIP, &event.OccurredAt,
+			&previousHash, &eventHash, &storedCanonical); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan audit event during verification: %w", err)
+		}
+		expectedSequence++
+		if sequence != expectedSequence || !bytes.Equal(previousHash, expectedPrevious) {
+			rows.Close()
+			return fmt.Errorf("audit chain sequence or previous hash mismatch at sequence %d", sequence)
+		}
+		if sourceIP.Valid {
+			event.SourceIP = net.ParseIP(sourceIP.String)
+			if event.SourceIP == nil {
+				rows.Close()
+				return fmt.Errorf("invalid source address in audit event %q", event.ID)
+			}
+		}
+		event.OccurredAt = event.OccurredAt.UTC()
+		canonical, err := EncodeEvent(event, sequence, previousHash)
+		if err != nil || !bytes.Equal(canonical, storedCanonical) {
+			rows.Close()
+			return fmt.Errorf("audit event canonical data mismatch at sequence %d", sequence)
+		}
+		chainInput := make([]byte, 0, len(previousHash)+len(canonical))
+		chainInput = append(chainInput, previousHash...)
+		chainInput = append(chainInput, canonical...)
+		hash := sha256.Sum256(chainInput)
+		if !bytes.Equal(hash[:], eventHash) {
+			rows.Close()
+			return fmt.Errorf("audit event hash mismatch at sequence %d", sequence)
+		}
+		expectedPrevious = append(expectedPrevious[:0], hash[:]...)
+	}
+	rowsErr := rows.Err()
+	rows.Close()
+	if rowsErr != nil {
+		return fmt.Errorf("iterate audit events during verification: %w", rowsErr)
+	}
+	var headSequence int64
+	var headHash []byte
+	if err := tx.QueryRow(ctx, `SELECT last_sequence, last_hash FROM audit_heads WHERE organization_id = $1`, organization).Scan(&headSequence, &headHash); err != nil {
+		return fmt.Errorf("read audit chain head during verification: %w", err)
+	}
+	if headSequence != expectedSequence || !bytes.Equal(headHash, expectedPrevious) {
+		return errors.New("audit chain head does not match verified events")
+	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit audit event: %w", err)
+		return fmt.Errorf("finish audit verification: %w", err)
 	}
 	return nil
 }
 
 func IsAuditUnavailable(err error) bool { return errors.Is(err, ErrAuditUnavailable) }
-

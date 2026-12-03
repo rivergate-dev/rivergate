@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -20,20 +21,22 @@ const maxConfigFileSize = 1 << 20
 // Config contains non-secret settings and the contents loaded from secret files.
 // Do not log this structure or add a formatter that prints its fields.
 type Config struct {
-	Environment       string   `json:"environment"`
-	HTTPAddr          string   `json:"http_addr"`
-	WorkerHealthAddr  string   `json:"worker_health_addr"`
-	LogLevel          string   `json:"log_level"`
-	LogFormat         string   `json:"log_format"`
-	AuditSigningKeyFile string `json:"audit_signing_key_file"`
+	Environment             string   `json:"environment"`
+	HTTPAddr                string   `json:"http_addr"`
+	WorkerHealthAddr        string   `json:"worker_health_addr"`
+	LogLevel                string   `json:"log_level"`
+	LogFormat               string   `json:"log_format"`
+	RootKeyDir              string   `json:"root_key_dir"`
+	AuditSigningKeyFile     string   `json:"audit_signing_key_file"`
 	AuditCheckpointInterval Duration `json:"audit_checkpoint_interval"`
-	ReadHeaderTimeout Duration `json:"read_header_timeout"`
-	ReadTimeout       Duration `json:"read_timeout"`
-	WriteTimeout      Duration `json:"write_timeout"`
-	IdleTimeout       Duration `json:"idle_timeout"`
-	ShutdownTimeout   Duration `json:"shutdown_timeout"`
-	Database          Database `json:"database"`
-	Redis             Redis    `json:"redis"`
+	OIDC                    OIDC     `json:"oidc"`
+	ReadHeaderTimeout       Duration `json:"read_header_timeout"`
+	ReadTimeout             Duration `json:"read_timeout"`
+	WriteTimeout            Duration `json:"write_timeout"`
+	IdleTimeout             Duration `json:"idle_timeout"`
+	ShutdownTimeout         Duration `json:"shutdown_timeout"`
+	Database                Database `json:"database"`
+	Redis                   Redis    `json:"redis"`
 }
 
 type Duration time.Duration
@@ -71,14 +74,28 @@ type Redis struct {
 	TLS          bool `json:"tls"`
 }
 
-func (cfg Database) Secret() string { return cfg.password }
-func (cfg Redis) Secret() string    { return cfg.password }
+type OIDC struct {
+	Issuer           string `json:"issuer"`
+	ClientID         string `json:"client_id"`
+	ClientSecretFile string `json:"client_secret_file"`
+	RedirectURL      string `json:"redirect_url"`
+	clientSecret     string
+}
+
+func (cfg Database) Secret() string   { return cfg.password }
+func (cfg Redis) Secret() string      { return cfg.password }
+func (cfg OIDC) ClientSecret() string { return cfg.clientSecret }
+func (cfg OIDC) Enabled() bool {
+	return cfg.Issuer != "" && cfg.ClientID != "" && cfg.ClientSecretFile != "" && cfg.RedirectURL != ""
+}
 
 func (Database) String() string { return "<PostgreSQL configuration redacted>" }
 func (Redis) String() string    { return "<Redis configuration redacted>" }
+func (OIDC) String() string     { return "<OIDC configuration redacted>" }
 
 func (Database) LogValue() slog.Value { return slog.StringValue("<PostgreSQL configuration redacted>") }
 func (Redis) LogValue() slog.Value    { return slog.StringValue("<Redis configuration redacted>") }
+func (OIDC) LogValue() slog.Value     { return slog.StringValue("<OIDC configuration redacted>") }
 
 func (cfg Config) LogValue() slog.Value {
 	return slog.GroupValue(
@@ -98,17 +115,17 @@ func (Config) String() string { return "<rivergate configuration redacted>" }
 
 func Load() (Config, error) {
 	cfg := Config{
-		Environment:       "development",
-		HTTPAddr:          ":8080",
-		WorkerHealthAddr:  ":8081",
-		LogLevel:          "info",
-		LogFormat:         "json",
+		Environment:             "development",
+		HTTPAddr:                ":8080",
+		WorkerHealthAddr:        ":8081",
+		LogLevel:                "info",
+		LogFormat:               "json",
 		AuditCheckpointInterval: Duration(5 * time.Minute),
-		ReadHeaderTimeout: Duration(5 * time.Second),
-		ReadTimeout:       Duration(15 * time.Second),
-		WriteTimeout:      Duration(30 * time.Second),
-		IdleTimeout:       Duration(60 * time.Second),
-		ShutdownTimeout:   Duration(10 * time.Second),
+		ReadHeaderTimeout:       Duration(5 * time.Second),
+		ReadTimeout:             Duration(15 * time.Second),
+		WriteTimeout:            Duration(30 * time.Second),
+		IdleTimeout:             Duration(60 * time.Second),
+		ShutdownTimeout:         Duration(10 * time.Second),
 		Database: Database{
 			Port:    5432,
 			SSLMode: "verify-full",
@@ -171,7 +188,12 @@ func applyEnvironment(cfg *Config) error {
 	setString("WORKER_HEALTH_ADDR", &cfg.WorkerHealthAddr)
 	setString("LOG_LEVEL", &cfg.LogLevel)
 	setString("LOG_FORMAT", &cfg.LogFormat)
+	setString("ROOT_KEY_DIR", &cfg.RootKeyDir)
 	setString("AUDIT_SIGNING_KEY_FILE", &cfg.AuditSigningKeyFile)
+	setString("OIDC_ISSUER", &cfg.OIDC.Issuer)
+	setString("OIDC_CLIENT_ID", &cfg.OIDC.ClientID)
+	setString("OIDC_CLIENT_SECRET_FILE", &cfg.OIDC.ClientSecretFile)
+	setString("OIDC_REDIRECT_URL", &cfg.OIDC.RedirectURL)
 	setString("DATABASE_HOST", &cfg.Database.Host)
 	setString("DATABASE_NAME", &cfg.Database.Name)
 	setString("DATABASE_USER", &cfg.Database.User)
@@ -180,11 +202,11 @@ func applyEnvironment(cfg *Config) error {
 	setString("REDIS_ADDR", &cfg.Redis.Addr)
 	setString("REDIS_PASSWORD_FILE", &cfg.Redis.PasswordFile)
 	for key, dst := range map[string]*Duration{
-		"HTTP_READ_HEADER_TIMEOUT": &cfg.ReadHeaderTimeout,
-		"HTTP_READ_TIMEOUT":        &cfg.ReadTimeout,
-		"HTTP_WRITE_TIMEOUT":       &cfg.WriteTimeout,
-		"HTTP_IDLE_TIMEOUT":        &cfg.IdleTimeout,
-		"SHUTDOWN_TIMEOUT":         &cfg.ShutdownTimeout,
+		"HTTP_READ_HEADER_TIMEOUT":  &cfg.ReadHeaderTimeout,
+		"HTTP_READ_TIMEOUT":         &cfg.ReadTimeout,
+		"HTTP_WRITE_TIMEOUT":        &cfg.WriteTimeout,
+		"HTTP_IDLE_TIMEOUT":         &cfg.IdleTimeout,
+		"SHUTDOWN_TIMEOUT":          &cfg.ShutdownTimeout,
 		"AUDIT_CHECKPOINT_INTERVAL": &cfg.AuditCheckpointInterval,
 	} {
 		if value, ok := os.LookupEnv(key); ok {
@@ -234,6 +256,12 @@ func loadPasswords(cfg *Config) error {
 			return fmt.Errorf("load Redis password file: %w", err)
 		}
 	}
+	if cfg.OIDC.ClientSecretFile != "" {
+		cfg.OIDC.clientSecret, err = readSecretFile(cfg.OIDC.ClientSecretFile, cfg.Environment == "production")
+		if err != nil {
+			return fmt.Errorf("load OIDC client secret file: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -279,6 +307,9 @@ func validate(cfg Config) error {
 	if cfg.Database.Host == "" || cfg.Database.Name == "" || cfg.Database.User == "" {
 		return errors.New("DATABASE_HOST, DATABASE_NAME, and DATABASE_USER are required")
 	}
+	if err := validateOIDC(cfg); err != nil {
+		return err
+	}
 	if cfg.Database.Port < 1 || cfg.Database.Port > 65535 {
 		return errors.New("DATABASE_PORT must be between 1 and 65535")
 	}
@@ -307,11 +338,11 @@ func validate(cfg Config) error {
 		return errors.New("REDIS_ADDR is required when REDIS_PASSWORD_FILE is configured")
 	}
 	for name, d := range map[string]time.Duration{
-		"read header timeout": cfg.ReadHeaderTimeout.Std(),
-		"read timeout":        cfg.ReadTimeout.Std(),
-		"write timeout":       cfg.WriteTimeout.Std(),
-		"idle timeout":        cfg.IdleTimeout.Std(),
-		"shutdown timeout":    cfg.ShutdownTimeout.Std(),
+		"read header timeout":       cfg.ReadHeaderTimeout.Std(),
+		"read timeout":              cfg.ReadTimeout.Std(),
+		"write timeout":             cfg.WriteTimeout.Std(),
+		"idle timeout":              cfg.IdleTimeout.Std(),
+		"shutdown timeout":          cfg.ShutdownTimeout.Std(),
 		"audit checkpoint interval": cfg.AuditCheckpointInterval.Std(),
 	} {
 		if d <= 0 {
@@ -325,6 +356,39 @@ func validate(cfg Config) error {
 		return err
 	}
 	return nil
+}
+
+func validateOIDC(cfg Config) error {
+	o := cfg.OIDC
+	configured := o.Issuer != "" || o.ClientID != "" || o.ClientSecretFile != "" || o.RedirectURL != ""
+	if !configured {
+		return nil
+	}
+	if o.Issuer == "" || o.ClientID == "" || o.ClientSecretFile == "" || o.RedirectURL == "" || len(o.ClientID) > 255 {
+		return errors.New("OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET_FILE, and OIDC_REDIRECT_URL must be configured together")
+	}
+	issuer, err := url.Parse(o.Issuer)
+	if err != nil || issuer.Host == "" || issuer.User != nil || issuer.RawQuery != "" || issuer.Fragment != "" || !allowedOIDCScheme(issuer, cfg.Environment) {
+		return errors.New("OIDC_ISSUER must be an absolute HTTPS issuer URL")
+	}
+	redirect, err := url.Parse(o.RedirectURL)
+	if err != nil || redirect.Host == "" || redirect.User != nil || redirect.RawQuery != "" || redirect.Fragment != "" || !allowedOIDCScheme(redirect, cfg.Environment) {
+		return errors.New("OIDC_REDIRECT_URL must be an absolute HTTPS callback URL")
+	}
+	if redirect.Path != "/auth/oidc/callback" {
+		return errors.New("OIDC_REDIRECT_URL path must be /auth/oidc/callback")
+	}
+	return nil
+}
+
+func allowedOIDCScheme(value *url.URL, environment string) bool {
+	if value.Scheme == "https" {
+		return true
+	}
+	if environment != "development" && environment != "test" || value.Scheme != "http" {
+		return false
+	}
+	return value.Hostname() == "localhost" || value.Hostname() == "127.0.0.1" || value.Hostname() == "::1"
 }
 
 func parseLogLevel(value string) (string, error) {

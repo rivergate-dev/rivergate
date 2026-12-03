@@ -1,6 +1,6 @@
 # Audit engine architecture
 
-**Status:** Phase 2 audit slice implemented. Authentication, secret APIs, key management, external checkpoint export and break-glass secret reads remain out of scope.
+**Status:** The audit slice is implemented and was previously developer-verified. Current Phase 2 authentication and key-management code adds audited login/session/bootstrap and key metadata transactions. The current full Phase 2 changes still need developer verification and independent review. Secret APIs, external checkpoint export and break-glass remain out of scope.
 
 ## Durability and fail-closed secret reads
 
@@ -14,7 +14,9 @@ Phase 2 has no degraded mode, bypass flag, environment override, administrator e
 
 Each organization has one ordered chain. The append transaction creates/locks its `audit_heads` row, assigns the next sequence, hashes the canonical event plus previous hash, inserts the immutable event, updates the head and commits. All of these operations are one transaction. A failed event insert or head update rolls back the entire append. The writer returns success only after `COMMIT` succeeds.
 
-Canonical encoding is versioned and independent of JSONB serialization. It includes the event schema version, event ID, organization ID, sequence, UTC event time, actor type/ID, action, resource type/ID, outcome, request ID and allowlisted source fields. Each string is length-prefixed; timestamps and integers use fixed-width network byte order. The event hash is `SHA-256(previous_hash || canonical_event)`. The genesis previous hash is 32 zero bytes. Event rows are protected by database grants and mutation-rejecting triggers. A privileged database owner can still alter the database; hash chaining alone is not immutability.
+Canonical encoding is versioned and independent of JSONB serialization. It includes the event schema version, event ID, organization ID, sequence, UTC event time, actor type/ID, action, resource type/ID, outcome, request ID and allowlisted source fields. Each string is length-prefixed; timestamps and integers use fixed-width network byte order. The event hash is `SHA-256(previous_hash || canonical_event)`. The genesis previous hash is 32 zero bytes. Event rows are guarded by mutation-rejecting triggers; production role grants remain deployment work. A privileged database owner can still alter the database; hash chaining alone is not immutability.
+
+`PostgresStore.VerifyOrganization` checks contiguous sequence numbers, previous-hash links, canonical event fields, event hashes, and the stored chain head in one repeatable-read snapshot. Checkpoint signatures can be independently checked with the signer public key and key ID. External checkpoint copies are still required to detect privileged rewriting or deletion of database history.
 
 ## Signed checkpoints
 
@@ -33,4 +35,4 @@ The migration installs mutation-rejecting triggers on event and checkpoint rows.
 
 ## Operations and limits
 
-An audit database outage makes authorized secret reads unavailable. Appends set `synchronous_commit=on` and fail closed if PostgreSQL reports `fsync=off`; production failover durability still depends on the deployment's replication policy. Alert on append failures, checkpoint worker health, oldest uncheckpointed chain head, and future export backlog. Do not report zero audit errors when instrumentation cannot determine the state. External export, retention, purge/legal-hold, production DB role separation, and a WORM-specific adapter are not implemented in this milestone. The audit read gate is available for later secret use cases; no secret endpoint exists yet to invoke it.
+An audit database outage makes authorized secret reads unavailable. Appends set `synchronous_commit=on` and fail closed if PostgreSQL reports `fsync=off`; production failover durability still depends on the deployment's replication policy. Alert on append failures, checkpoint worker health, oldest uncheckpointed chain head, and future export backlog. Do not report zero audit errors when instrumentation cannot determine the state. External export, retention, purge/legal-hold, production DB role separation, and a WORM-specific adapter are not implemented in this milestone. The audit read gate is available for later secret use cases; no secret endpoint exists yet to invoke it. Authentication success, logout, bootstrap issuance/claim, tenant creation/membership changes and key creation append audit events in the same PostgreSQL transaction as their state changes.

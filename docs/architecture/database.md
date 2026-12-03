@@ -1,6 +1,6 @@
 # Database architecture
 
-**Status:** Revised Phase 0 architecture; logical schema proposal.
+**Status:** Revised design. Phase 2 implements identity, organization membership, policy binding, session, bootstrap credential, key metadata and audit tables; Phase 3 resource/version schemas remain proposed.
 
 ## Principles
 
@@ -14,9 +14,13 @@ The list is conceptual; normalize only where it supports constraints and access 
 
 | Table | Important columns and invariants |
 |---|---|
-| `organizations` | `id`, unique `slug`, `display_name`, state, timestamps |
-| `users` | `id`, normalized unique login/issuer-subject identity metadata, state; no plaintext passwords if OIDC-only initial launch |
-| `organization_memberships` | `(organization_id,user_id)` unique, role/status, composite tenant FK |
+| `organizations` | `organization_id`, unique `slug`, `display_name`, state, timestamps |
+| `identities` | exact unique `(issuer, subject)`, principal ID, mutable email/name claims, active/disabled state |
+| `organization_memberships` | `(organization_id,principal_id)` unique, role/status, tenant and identity FKs |
+| `system_role_bindings` | initial `system_admin` grant from one-time bootstrap; no secret-value permission |
+| `policy_bindings` | organization/project/environment scoped principal role bindings; default-deny action policy |
+| `auth_sessions` | SHA-256 session and CSRF verifiers, identity, expiry and revocation; no raw browser token |
+| `bootstrap_credentials` | singleton one-time token SHA-256 verifier, expiry and consumption metadata; no raw credential |
 | `teams`, `team_memberships` | organization-scoped team identity and membership |
 | `projects` | `id`, `organization_id`, slug, state; `UNIQUE(organization_id,id)` and scoped slug uniqueness |
 | `environments` | `id`, org/project IDs, slug, policy settings; composite FK `(org,project)` |
@@ -24,10 +28,8 @@ The list is conceptual; normalize only where it supports constraints and access 
 | `secret_versions` | `id`, org/project/env/secret IDs, monotonic logical version, created-by/time and immutable user-visible version metadata |
 | `secret_version_envelopes` | immutable envelope revision ID, secret-version ID, ciphertext, nonce, algorithm, wrapped DEK, project/org/root key IDs and versions, parent-wrap metadata, crypto/AAD format versions, created-at; one active revision pointer per logical version |
 | `key_records` | non-secret key metadata and wrapped child key bytes for organization KEKs/project keys: provider, parent key ID/version, scope, key ID/version, wrapped key material, lifecycle state and timestamps; never plaintext root/KEK/project key material |
-| `policy_bindings` | org, scope type/id, principal type/id, role/policy id, conditions version; indexed by tenant and principal |
 | `machine_identities` | org/scope, name, issuer/audience/config, status, expiry policy |
 | `access_tokens` | identity, token hash/verifier, scope, created/expiry/revocation metadata; never raw token |
-| `sessions` | opaque session verifier/hash, principal, expiry/revocation metadata and limited auth context |
 | `rotation_policies` | org/project/secret scope, provider type, encrypted provider config reference, schedule, retry/policy version |
 | `jobs` | durable job state, kind/schema version, idempotency key, tenant/resource, non-secret payload, lease/attempt/status, redacted error code |
 | `outbox_events` | job/event ID, version, destination, created/delivered time, attempts; payload non-sensitive |

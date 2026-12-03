@@ -34,6 +34,19 @@ func (c *Client) Ping(ctx context.Context) error {
 	return c.client.Ping(ctx).Err()
 }
 
+func (c *Client) SetNX(ctx context.Context, key string, value []byte, ttl time.Duration) (bool, error) {
+	return c.client.SetNX(ctx, key, value, ttl).Result()
+}
+
+// GetDel atomically consumes a short-lived, single-use auth-flow value.
+func (c *Client) GetDel(ctx context.Context, key string) ([]byte, error) {
+	value, err := c.client.GetDel(ctx, key).Bytes()
+	if err == redis.Nil {
+		return nil, nil
+	}
+	return value, err
+}
+
 func (c *Client) Close() error {
 	return c.client.Close()
 }

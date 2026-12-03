@@ -1,6 +1,6 @@
 # Rivergate architecture overview
 
-**Status:** Phase 0 security decisions accepted; Phase 1 engineering foundation complete and runtime-verified. The initial workspace contained only architecture documents; the repository now has foundation code and tooling.
+**Status:** Phase 0 decisions accepted. Phase 1 is complete. Phase 2 security foundations are implemented; developer verification and independent security review remain before Phase 3. No secret API work has started.
 
 ## Product shape
 
@@ -36,7 +36,7 @@ The KMS/HSM provider may be remote and is a separate trust boundary. The initial
 
 | Component | Owns | Must not own |
 |---|---|---|
-| `identity` | users, org memberships, sessions, machine identities, authentication | secret decryption |
+| `identity` | human OIDC, one-time bootstrap, sessions, organization memberships and identity storage | secret decryption; machine identities are deferred |
 | `authorization` | policy evaluation and resource/action decisions | UI-only enforcement |
 | `organization`, `projects`, `environments` | tenant hierarchy and lifecycle | cryptographic implementation |
 | `secrets`, `versioning` | secret metadata, immutable versions, retrieval and rollback orchestration | root key material |
@@ -63,7 +63,7 @@ Domain packages depend on interfaces, not concrete adapters. `crypto` remains in
 ### Secret read
 
 1. Authenticate and authorize against the exact resource and requested version.
-2. Durably record a successful or denied retrieval audit event before returning any plaintext. Current recommendation is to fail closed for secret disclosure if the audit event cannot be committed; confirm outage/break-glass behavior before implementing the audit path.
+2. Durably record the successful retrieval audit event before returning any plaintext. ADR-0006 requires fail-closed disclosure if that event cannot be committed; Phase 2 has no break-glass behavior.
 3. Fetch only the authorized encrypted version, unwrap its DEK via the key provider, verify AAD and GCM tag, and return the value over TLS with `Cache-Control: no-store`.
 4. Scrub transient byte buffers where practical; Go does not guarantee reliable zeroization of all copies. Bound response sizes and avoid shared caches.
 
@@ -111,7 +111,7 @@ Start the Go modules and independent build targets in Phase 1. The operator can 
 |---|---|---|
 | 0 Architecture | this design, ADRs, data and trust boundaries, unresolved decisions | security/key custody and tenant boundary approvals recorded |
 | 1 Foundation | **Complete:** repo, config, PG/Redis clients, migrations, API/worker shells, CI, Compose, health, dashboard and tests | developer-reported PostgreSQL/Redis integration passed; all Compose services reported healthy |
-| 2 Security foundation | **Audit slice in progress:** append-only PostgreSQL audit, hash chain, separately signed checkpoints, fail-closed secret-read gate; key provider, envelope crypto, identity and policy follow | audit persistence failure denies secret return; chain/checkpoint verification and signing-key separation reviewed |
+| 2 Security foundation | **Implementation complete; developer verification and independent review pending:** audit, envelope encryption/key hierarchy, local root provider, OIDC human authentication, one-time bootstrap, hashed sessions, CSRF, tenant membership and default-deny authorization | developer-reported formatting, dependency resolution, unit/integration tests, vet/build; security architecture reviewed; bootstrap/recovery and key compromise/rotation procedures reviewed; no Phase 3 work until exit evidence is accepted |
 | 3 Core secrets | org/project/env, metadata, immutable versions, read/write/rollback | API contract and transaction invariants covered |
 | 4 Delivery clients | OpenAPI, CLI, SDK, token lifecycle | clients use public API and documented auth |
 | 5 Dashboard | one unified management UI | complete workflows and permission/accessibility review |
@@ -122,4 +122,6 @@ Start the Go modules and independent build targets in Phase 1. The operator can 
 
 ## Open decisions
 
-See [decision register](../decisions/README.md). The product owner selected local root-key custody initially, organization-level KEKs, project-level encryption keys, unique DEKs per secret version, and hash-chained audit records with separately signed checkpoints. These are reflected in the accepted ADRs. ADR-0006 now requires fail-closed secret reads and explicitly defers break-glass to a future separately designed and authorized capability. Audit retention, external checkpoint export, production database role separation, and customer RPO/RTO remain open. Phase 1 engineering foundation is complete. The developer reports that the Phase 2 audit slice builds, migrations apply, the API starts healthy and `make test` passes; dedicated audit-package tests and security review remain outstanding.
+See [decision register](../decisions/README.md). The product owner selected local root-key custody initially, organization-level KEKs, project-level encryption keys, unique DEKs per secret version, and hash-chained audit records with separately signed checkpoints. ADR-0006 requires fail-closed secret reads and explicitly defers break-glass to a future separately designed and authorized capability. Audit retention, external checkpoint export, production database role separation, and customer RPO/RTO remain open. Phase 1 and Phase 2 implementation are complete; Phase 2 still needs developer verification and independent security review before Phase 3 begins.
+
+The Phase 2 scope, explicit limits and exit evidence are summarized in the [security foundation closeout](phase-2-security-foundation.md).

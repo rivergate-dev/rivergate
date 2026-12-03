@@ -1,6 +1,6 @@
 # Security architecture
 
-**Status:** Revised Phase 0 architecture; threat model to be maintained as features and deployments evolve.
+**Status:** Revised Phase 0 architecture with Phase 2 implementation mapped below. Independent security review remains a Phase 2 exit requirement; this document is not a certification.
 
 ## Security objectives
 
@@ -34,9 +34,9 @@ Threat actors include external unauthenticated users, authenticated users exceed
 
 ## Authentication and authorization
 
-Backend authorization is mandatory for every protected operation, including background jobs and operator sync. Use default-deny roles scoped to organization/project/environment. Separate metadata listing from value retrieval and sensitive administration. Do not authorize solely from roles embedded in stale tokens; include revocation/session versions and policy version in cache constraints. Machine identities use explicit audience and scope. OIDC validates issuer, signature, audience, expiry, nonce and exact redirect URIs.
+Backend authorization is mandatory for every protected operation, including background jobs and operator sync. The Phase 2 policy package uses default-deny roles scoped to organization/project/environment. It distinguishes metadata from value retrieval and sensitive administration; the system administrator role only grants identity/bootstrap administration and does not grant secret-value reads. OIDC validates issuer, signature, audience, expiry, nonce and the exact configured redirect URI. The current authorization foundations are not yet connected to secret APIs, which have not started. Machine identities use explicit audience and scope and remain deferred.
 
-Browser sessions use TLS-only secure cookies, HttpOnly, SameSite and CSRF defense for mutations. Avoid storing bearer tokens in web storage. CLI/device flows should use short-lived tokens and explicit revocation. Rate-limit login, token minting, secret reads and expensive crypto/provider operations. Return non-enumerating errors across tenant boundaries.
+Browser sessions use HttpOnly, SameSite cookies, Secure in production, and CSRF defense for mutations. Avoid storing bearer tokens in web storage. Phase 2 stores only high-entropy session and CSRF hashes in PostgreSQL; OIDC flow material in Redis is TTL-bounded, single-use, browser-bound and encrypted with the root-key provider. Login/session endpoints are implemented, but the dashboard sign-in UI and distributed rate limits are not. Return non-enumerating errors across tenant boundaries.
 
 ## Secure handling requirements
 
@@ -54,7 +54,7 @@ Browser sessions use TLS-only secure cookies, HttpOnly, SameSite and CSRF defens
 
 Security events include authentication success/failure, secret value read, metadata changes, version create/rollback/delete, policy/member/token changes, key lifecycle, rotation and dynamic lease issue/revoke, operator sync, recovery and administrative actions. Events include actor/type, organization, action, stable resource identifier, outcome, timestamp, source/request/correlation metadata and schema version. Do not include secret values, credentials, request/response bodies, private key material or raw tokens.
 
-Authorization denials and failed authentication are audit events with safe reason codes. Secret retrieval fails closed if its durable success event cannot be committed; no secret material is returned during an audit outage. Phase 2 has no break-glass exception. Audit and business mutations should commit atomically when both are in PostgreSQL. Audit writers are append-only to runtime role; privileged retention/export is separately controlled. Events are chained per organization; periodically signed checkpoints use keys and access controls separate from data-encryption keys. Export checkpoint copies independently; optional WORM storage can retain them and audit exports. Hash chaining alone does not guarantee immutability. See the [audit engine design](audit.md) and [ADR-0006](../decisions/0006-audit-integrity.md).
+Authorization denials and failed authentication are audit events with safe reason codes. Secret retrieval fails closed if its durable success event cannot be committed; no secret material is returned during an audit outage. Phase 2 has no break-glass exception. Audit and business mutations should commit atomically when both are in PostgreSQL. Audit rows currently have mutation-rejecting triggers, but production runtime-role grants and privileged retention/export controls remain deployment work. Events are chained per organization; periodically signed checkpoints use keys and access controls separate from data-encryption keys. Export checkpoint copies independently; optional WORM storage can retain them and audit exports. Hash chaining alone does not guarantee immutability. See the [audit engine design](audit.md) and [ADR-0006](../decisions/0006-audit-integrity.md).
 
 ## Incident response and abuse cases
 
@@ -62,4 +62,4 @@ Prepare runbooks for leaked machine token, suspected DB exfiltration, root/org/p
 
 ## Phase 2 security gates
 
-Before core secret release: independent review of key custody and bootstrap; crypto implementation review; authorization matrix; tenant-isolation test plan; API/body logging review; audit failure semantics; threat model review; backup/restore with key recovery; secure defaults. Do not claim production-ready or quantum-safe based on interface presence or unit tests alone.
+Phase 2 implementation covers envelope crypto, local root custody, wrapped key hierarchy, human OIDC, one-time bootstrap, sessions/CSRF, tenant identities/memberships, default-deny role decisions, and the audit integrity foundation. Before Phase 3: the developer must run formatting, dependency resolution, unit tests, vet/build and PostgreSQL integration; reviewers must examine key custody and bootstrap, crypto, role matrix, tenant query boundaries, HTTP/session handling, audit failure semantics, backup/recovery, and compromise/rotation procedures. The dashboard login, machine identity, automatic rotation, external WORM/checkpoint export, production DB grants/RLS, and secret APIs remain out of Phase 2. Do not claim production readiness or quantum safety based on interfaces or tests alone.

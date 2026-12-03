@@ -1,6 +1,6 @@
 # Cryptographic architecture
 
-**Status:** Revised Phase 0 architecture. This design is not a security certification. No implementation or cryptographic test has been run.
+**Status:** Phase 2 cryptographic foundation is implemented: AES-256-GCM envelope and key-wrap primitives, canonical AAD, a versioned local root-key provider, and wrapped organization/project key persistence. Developer verification and independent security review remain pending. Secret-version persistence and production key rotation are not implemented. This design is not a security certification.
 
 ## Goals and limits
 
@@ -32,11 +32,11 @@ Root key (local protected key file initially; external KMS/HSM adapter later)
                  └── AES-256-GCM ciphertext
 ```
 
-The `KeyProvider` interface should expose narrowly scoped operations for key creation/import, wrapping/unwrapping a child key, signing/verifying audit checkpoints where the provider supports it, and capability metadata. Separate data-key protection and audit-signing interfaces and key policies even if an HSM backs both. A provider never receives secret plaintext. Do not make a generic `GetKey` API that exports non-exportable KMS material. Model provider error classes (permanent, retryable, revoked, throttled) without leaking values. Support envelope metadata for future provider/algorithm version migration.
+The implemented `keyprovider.Provider` interface exposes key references and narrowly scoped active-version, wrap and unwrap operations; it does not expose a generic raw-root-key getter. Audit signing uses a separate interface and key policy. External KMS/HSM adapters, provider capability metadata and provider error taxonomy are not implemented yet. Support envelope metadata for future provider/algorithm version migration.
 
 The interface starts with Rivergate-managed local key custody. External KMS and HSM adapters are planned; each must be validated against actual provider APIs, permissions, quotas, deletion, multi-level wrapping and recovery behavior before claiming support. Provider-backed logical organization/project keys may map to provider key/version references without exporting raw material, if the adapter preserves independent rotation and recovery at each logical scope.
 
-The initial local provider uses an explicit operator-controlled bootstrap to provision a versioned root-key file outside PostgreSQL and Redis, with restrictive ownership/mode, atomic creation and no startup regeneration. Provision a protected recovery copy before production data is written. Multi-replica API/worker instances receive key versions via a protected file/secret mount. File permissions do not protect against host root; use host access controls and disk encryption. Never put root material in an image, plain Helm values, logs or environment dumps. External KMS/HSM adapters are future providers, not currently implemented features. Full procedure is in [key lifecycle and custody](key-lifecycle.md) and [ADR-0003](../decisions/0003-key-custody-and-bootstrap.md).
+The local provider uses an explicit operator-controlled bootstrap to provision versioned root-key files outside PostgreSQL and Redis, with owner-only mode checks, atomic create-without-overwrite and no server-startup regeneration. Local development `make up` may invoke the explicit root-keygen command for its ignored `.dev` keyring. Production operators must provision and independently back up keys before creating protected data. Multi-replica API/worker instances receive key versions via a protected directory mount. File permissions do not protect against host root; use host access controls and disk encryption. Never put root material in an image, plain Helm values, logs or environment dumps. External KMS/HSM adapters are future providers, not currently implemented features. Full procedure is in [key lifecycle and custody](key-lifecycle.md) and [ADR-0003](../decisions/0003-key-custody-and-bootstrap.md).
 
 ## Key lifecycle
 
@@ -48,7 +48,7 @@ The initial local provider uses an explicit operator-controlled bootstrap to pro
 - **Revoke/retire:** block new wraps under retired keys, preserve required unwrap operations for retained ciphertext, and invoke the explicit compromise procedure when compromised. Destroying an old key can make live records and backups unrecoverable.
 - **Recovery:** restore exact key versions and provider access before restoring/serving ciphertext; validate organization and project hierarchy before exposing traffic.
 
-Rotation jobs store IDs/cursors only, use leases, checkpoint progress, and can be rerun safely. They must never make prior data inaccessible on ordinary rotation. Rewrap verification unwraps each child key with the new parent version and validates its metadata; never log key bytes or comparison material. Detailed ordered steps and failure handling are in [key lifecycle and custody](key-lifecycle.md).
+Rotation procedures are documented but rotation jobs, automated rewrap and DEK/envelope migration are not implemented. Future rotation jobs store IDs/cursors only, use leases, checkpoint progress and rerun safely. They must never make prior data inaccessible on ordinary rotation. Rewrap verification unwraps each child key with the new parent version and validates its metadata; never log key bytes or comparison material. Detailed ordered steps and failure handling are in [key lifecycle and custody](key-lifecycle.md).
 
 ## Post-quantum scope
 

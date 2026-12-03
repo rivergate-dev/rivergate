@@ -8,8 +8,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/rivergate-dev/rivergate/internal/config"
 	"github.com/rivergate-dev/rivergate/internal/audit/signing"
+	"github.com/rivergate-dev/rivergate/internal/config"
+	"github.com/rivergate-dev/rivergate/internal/keyprovider"
 	"github.com/rivergate-dev/rivergate/internal/platform/logging"
 	"github.com/rivergate-dev/rivergate/internal/platform/postgres"
 	"github.com/rivergate-dev/rivergate/internal/platform/redispool"
@@ -34,6 +35,14 @@ func run() error {
 	if cfg.AuditSigningKeyFile == "" {
 		return errors.New("AUDIT_SIGNING_KEY_FILE is required for the worker process")
 	}
+	if cfg.RootKeyDir == "" {
+		return errors.New("ROOT_KEY_DIR is required for the worker process")
+	}
+	rootKeys, err := keyprovider.LoadLocalKeyring(cfg.RootKeyDir)
+	if err != nil {
+		return err
+	}
+	defer rootKeys.Close()
 	auditSigner, err := signing.Load(cfg.AuditSigningKeyFile)
 	if err != nil {
 		return err

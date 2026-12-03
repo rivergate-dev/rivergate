@@ -1,6 +1,6 @@
 # ADR-0002: Per-version envelope encryption
 
-- **Status:** Proposed; cryptographic review required
+- **Status:** Accepted for initial format/hierarchy; independent implementation review required before production secret use
 - **Date:** 2026-12-04
 
 ## Context

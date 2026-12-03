@@ -117,3 +117,50 @@ func TestLoadRejectsUnknownConfigFields(t *testing.T) {
 		t.Fatalf("expected unknown-field error, got %v", err)
 	}
 }
+
+func TestOIDCConfigurationRequiresCompleteHTTPSContract(t *testing.T) {
+	base := Config{
+		Environment: "production",
+		OIDC: OIDC{
+			Issuer:           "https://issuer.example.com/tenant",
+			ClientID:         "rivergate-web",
+			ClientSecretFile: "/run/secrets/oidc_client_secret",
+			RedirectURL:      "https://rivergate.example.com/auth/oidc/callback",
+		},
+	}
+	if err := validateOIDC(base); err != nil {
+		t.Fatalf("valid OIDC configuration rejected: %v", err)
+	}
+	base.OIDC.RedirectURL = "https://rivergate.example.com/other/callback"
+	if err := validateOIDC(base); err == nil {
+		t.Fatal("unregistered OIDC callback route was accepted")
+	}
+	base.OIDC.RedirectURL = "http://rivergate.example.com/auth/oidc/callback"
+	if err := validateOIDC(base); err == nil {
+		t.Fatal("production OIDC callback accepted cleartext HTTP")
+	}
+	base.OIDC.RedirectURL = "https://rivergate.example.com/auth/oidc/callback"
+	base.OIDC.ClientSecretFile = ""
+	if err := validateOIDC(base); err == nil {
+		t.Fatal("partial OIDC configuration was accepted")
+	}
+}
+
+func TestOIDCAllowsLoopbackHTTPOnlyOutsideProduction(t *testing.T) {
+	cfg := Config{
+		Environment: "development",
+		OIDC: OIDC{
+			Issuer:           "http://localhost:9000",
+			ClientID:         "rivergate-web",
+			ClientSecretFile: "/tmp/client-secret",
+			RedirectURL:      "http://127.0.0.1:8080/auth/oidc/callback",
+		},
+	}
+	if err := validateOIDC(cfg); err != nil {
+		t.Fatalf("development loopback OIDC configuration rejected: %v", err)
+	}
+	cfg.Environment = "production"
+	if err := validateOIDC(cfg); err == nil {
+		t.Fatal("production OIDC accepted loopback HTTP URLs")
+	}
+}

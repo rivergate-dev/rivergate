@@ -10,6 +10,8 @@ import (
 	"syscall"
 
 	"github.com/rivergate-dev/rivergate/internal/config"
+	"github.com/rivergate-dev/rivergate/internal/identity"
+	"github.com/rivergate-dev/rivergate/internal/keyprovider"
 	"github.com/rivergate-dev/rivergate/internal/platform/logging"
 	"github.com/rivergate-dev/rivergate/internal/platform/postgres"
 	"github.com/rivergate-dev/rivergate/internal/platform/redispool"
@@ -31,6 +33,17 @@ func run() error {
 	if cfg.Redis.Addr == "" {
 		return errors.New("REDIS_ADDR is required for the API process")
 	}
+	if cfg.RootKeyDir == "" {
+		return errors.New("ROOT_KEY_DIR is required for the API process")
+	}
+	if cfg.Environment == "production" && !cfg.OIDC.Enabled() {
+		return errors.New("production API requires a complete OIDC human-authentication configuration")
+	}
+	rootKeys, err := keyprovider.LoadLocalKeyring(cfg.RootKeyDir)
+	if err != nil {
+		return err
+	}
+	defer rootKeys.Close()
 	logger, err := logging.New(cfg.LogLevel, cfg.LogFormat)
 	if err != nil {
 		return err
@@ -49,10 +62,14 @@ func run() error {
 			logger.Error("close Redis client", "error", err)
 		}
 	}()
+	auth, err := identity.NewAuthHandler(ctx, cfg, db, cache, rootKeys)
+	if err != nil {
+		return errors.New("configure human authentication")
+	}
 
 	httpServer := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           server.NewHandler(logger, db, cache),
+		Handler:           server.NewHandler(logger, db, cache, auth),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout.Std(),
 		ReadTimeout:       cfg.ReadTimeout.Std(),
 		WriteTimeout:      cfg.WriteTimeout.Std(),

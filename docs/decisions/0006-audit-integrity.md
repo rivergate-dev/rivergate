@@ -22,6 +22,8 @@ Runtime DB credentials may append/read audit rows but cannot update/delete them 
 
 Hash chaining detects changes only when compared with a trusted chain head/checkpoint. The chain alone does not prevent changes or prove immutability. A signed checkpoint stored only in the same database can be deleted; independent export is necessary to detect omission/truncation after the last externally retained checkpoint. WORM storage is optional in the product, but production deployments that require stronger evidence must configure an independent checkpoint destination and protect signing keys separately.
 
+The Phase 2 audit migration installs mutation-rejecting triggers, but production runtime-role grants and separate migration/retention roles are not yet implemented. Local Compose uses a shared database identity and does not satisfy the production access-control decision.
+
 ## Open implementation details
 
 - **Retention:** define default retention, customer-configurable range, export format and purge/legal-hold behavior before audit retention is implemented.

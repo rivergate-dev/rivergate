@@ -19,13 +19,15 @@ mkdir -p "$secret_dir"
 chmod 700 "$root_dir/.dev" "$secret_dir"
 db_password=$(openssl rand -hex 32)
 redis_password=$(openssl rand -hex 32)
+oidc_placeholder=$(openssl rand -hex 32)
 
 printf '%s\n' "$db_password" > "$secret_dir/database_password"
 printf '%s\n' "$redis_password" > "$secret_dir/redis_password"
+printf '%s\n' "$oidc_placeholder" > "$secret_dir/oidc_client_secret"
 printf 'user default on >%s ~* &* +@all\n' "$redis_password" > "$secret_dir/redis_acl"
-chmod 444 "$secret_dir/database_password" "$secret_dir/redis_password" "$secret_dir/redis_acl"
+chmod 444 "$secret_dir/database_password" "$secret_dir/redis_password" "$secret_dir/oidc_client_secret" "$secret_dir/redis_acl"
 
-printf 'LOCAL_UID=%s\nLOCAL_GID=%s\n' "$(id -u)" "$(id -g)" > "$root_dir/.env"
+printf 'LOCAL_UID=%s\nLOCAL_GID=%s\nOIDC_ISSUER=\nOIDC_CLIENT_ID=\nOIDC_CLIENT_SECRET_FILE=\nOIDC_REDIRECT_URL=\n' "$(id -u)" "$(id -g)" > "$root_dir/.env"
 chmod 600 "$root_dir/.env"
-unset db_password redis_password
+unset db_password redis_password oidc_placeholder
 printf '%s\n' "Local development credentials created under .dev/secrets. Their values were not printed."

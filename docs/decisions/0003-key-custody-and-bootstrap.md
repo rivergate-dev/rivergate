@@ -24,7 +24,7 @@ The local root key protects organization KEKs. Organization KEKs protect project
 4. Record only a key identifier/version and a fingerprint suitable for consistency checks, not the key itself. A fingerprint is not a substitute for custody controls.
 5. Create and verify a protected recovery copy through the key backup procedure before storing production secrets. Keep recovery copies separate from database backups and require controlled access.
 
-The exact file format, operator command UX, recovery-copy ceremony, multi-replica delivery mechanism, and whether a passphrase/quorum is required are implementation design details to review before Phase 2. This ADR authorizes local custody initially; it does not claim that a local file is equivalent to HSM-backed custody.
+The Phase 2 local file format and explicit `root-keygen` command are implemented. Recovery-copy ceremony, production multi-replica distribution and any passphrase/quorum remain deployment and security-review details. This ADR authorizes local custody initially; it does not claim that a local file is equivalent to HSM-backed custody.
 
 ## Rotation and recovery
 

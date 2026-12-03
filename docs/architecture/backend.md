@@ -1,12 +1,12 @@
 # Backend architecture
 
-**Status:** Revised design; Phase 1 engineering foundation complete and runtime-verified.
+**Status:** Revised design; Phase 1 foundation complete. Phase 2 implementation is in place, with developer verification and security review pending.
 
 ## Runtime topology
 
 The root Go module is `github.com/rivergate-dev/rivergate` and uses `cmd/server`, `cmd/worker`, and `cmd/migrate`. The API and worker share internal packages but have separate entry points and process roles. The migration command is a one-shot deployment job; application instances never auto-run schema changes at startup. The dashboard is an independent npm package under `dashboard/`; the Kubernetes Operator will receive a separate Go module when its milestone starts.
 
-The foundation uses Go 1.27, [`chi` v5.4.0](https://github.com/go-chi/chi/releases) for routing, [`pgx` v5.13.0](https://github.com/jackc/pgx/blob/master/CHANGELOG.md)/`pgxpool` for PostgreSQL, and [`go-redis` v9.24.1](https://github.com/redis/go-redis/releases) for Redis. Dependencies are pinned in `go.mod` and `dashboard/package-lock.json`. These versions were selected from upstream release information; update them through routine dependency review. Use Go `slog` for structured logs. Use explicit interfaces around infrastructure at module boundaries, without abstracting every query or adding a generic repository framework.
+The foundation uses Go 1.27, [`chi` v5.4.0](https://github.com/go-chi/chi/releases) for routing, [`pgx` v5.13.0](https://github.com/jackc/pgx/blob/master/CHANGELOG.md)/`pgxpool` for PostgreSQL, [`go-redis` v9.24.1](https://github.com/redis/go-redis/releases) for Redis, and `go-oidc`/`oauth2` for human OIDC. Dependencies are pinned in `go.mod` and `dashboard/package-lock.json`; Go checksum updates are pending developer dependency resolution. These versions were selected from upstream release information; update them through routine dependency review. Use Go `slog` for structured logs. Use explicit interfaces around infrastructure at module boundaries, without abstracting every query or adding a generic repository framework.
 
 ## Phase 1 implementation status: complete
 
@@ -19,7 +19,7 @@ The foundation uses Go 1.27, [`chi` v5.4.0](https://github.com/go-chi/chi/releas
 - `dashboard/` initializes React, TypeScript, Vite, Tailwind, TanStack Query, React Router, shadcn/ui configuration, ESLint and Vitest.
 - CI runs Go tests/vet/build, dashboard lint/tests/build and Compose configuration validation.
 
-The developer ran the PostgreSQL/Redis integration target successfully and reported healthy PostgreSQL, Redis, API, worker and dashboard containers. The Phase 1 foundation is complete. Phase 2 now includes an audit append/read-gate package, PostgreSQL chain schema, and worker checkpoint signing; authentication, authorization policies, secret storage, key provider and durable queue are not implemented yet.
+The developer ran the PostgreSQL/Redis integration target successfully and reported healthy PostgreSQL, Redis, API, worker and dashboard containers. Phase 1 is complete. Phase 2 now includes audit append/read gate and signed checkpoints, cryptographic envelope/key hierarchy, local root provider, OIDC human sign-in, one-time bootstrap, hashed sessions/CSRF verifiers, tenant membership, and default-deny authorization. Secret APIs have not started. Developer verification and independent security review remain Phase 2 exit conditions.
 
 ## Dependency direction
 
@@ -97,4 +97,4 @@ Version public routes and schemas. OpenAPI is the source of truth for public req
 
 ## Phase 2 audit track
 
-The approved audit semantics are specified in [`audit.md`](audit.md): PostgreSQL is the durable store; successful secret reads fail closed unless the matching event commits; hash-chain events are append-only; and separately protected keys sign periodic checkpoints. No bounded break-glass mode is implemented. The audit slice is implemented independently of authentication, secret APIs and the key provider; later secret-read use cases must use the provided audit gate before returning bytes. The developer reports that `make up` built the services, applied migrations, and started the API healthy and worker; `make test` passed. Those commands currently report no test files for `internal/audit` or `internal/audit/signing`, so the fail-closed and checkpoint semantics still need direct security-focused test coverage before claiming they are verified.
+The approved audit semantics are specified in [`audit.md`](audit.md): PostgreSQL is the durable store; successful secret reads fail closed unless the matching event commits; hash-chain events are append-only; and separately protected keys sign periodic checkpoints. No bounded break-glass mode is implemented. Later secret-read use cases must use the provided audit gate before returning bytes. Developer-reported test runs predate the current Phase 2 changes. The new unit and integration tests must be run by the developer, followed by independent security review.

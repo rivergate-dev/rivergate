@@ -1,4 +1,4 @@
-.PHONY: help dev-init audit-keygen up down logs migrate test test-go test-frontend test-integration lint build clean
+.PHONY: help dev-init root-keygen audit-keygen bootstrap-admin up down logs migrate test test-go test-frontend test-integration lint build clean
 
 GOCACHE ?= $(CURDIR)/.cache/go-build
 export GOCACHE
@@ -6,23 +6,32 @@ export GOCACHE
 help:
 	@printf '%s\n' \
 	  'make dev-init          Generate local-only development credentials' \
+	  'make root-keygen       Generate a local root key version' \
 	  'make audit-keygen      Generate the local audit checkpoint signing key' \
+	  'make bootstrap-admin   Issue a one-time initial administrator credential' \
 	  'make up                Start the Docker Compose development stack' \
 	  'make down              Stop the development stack' \
 	  'make migrate           Run SQL migrations against the configured database' \
 	  'make test              Run Go and dashboard unit tests' \
-	  'make test-integration  Run PostgreSQL and Redis integration tests' \
+	  'make test-integration  Run PostgreSQL, Redis, audit, key and identity integration tests' \
 	  'make lint              Run Go vet and frontend lint' \
 	  'make build             Build Go services and the dashboard'
 
 dev-init:
 	@./scripts/dev-init.sh
 
+root-keygen:
+	go run ./cmd/root-keygen --key-dir .dev/secrets/root-keys --version 1 --activate
+
 audit-keygen:
 	go run ./cmd/audit-keygen --key-file .dev/secrets/audit_signing_key
 
+bootstrap-admin:
+	RIVERGATE_CONFIG_FILE=config.example.json go run ./cmd/bootstrap-admin --output .dev/secrets/bootstrap_admin_token
+
 up:
 	@test -f .env || $(MAKE) dev-init
+	@test -f .dev/secrets/root-keys/active || $(MAKE) root-keygen
 	@test -f .dev/secrets/audit_signing_key || $(MAKE) audit-keygen
 	docker compose up --build -d
 
@@ -58,7 +67,7 @@ lint:
 	cd dashboard && npm run lint
 
 build:
-	go build ./cmd/server ./cmd/worker ./cmd/migrate ./cmd/audit-keygen
+	go build ./cmd/server ./cmd/worker ./cmd/migrate ./cmd/audit-keygen ./cmd/root-keygen ./cmd/bootstrap-admin
 	cd dashboard && npm run build
 
 clean:

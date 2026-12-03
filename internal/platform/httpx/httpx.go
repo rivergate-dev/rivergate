@@ -93,17 +93,23 @@ func (h HealthHandler) Router(logger *slog.Logger) http.Handler {
 	r := chi.NewRouter()
 	r.Use(RequestID)
 	r.Use(Recoverer(logger))
+	h.Register(r)
+	r.NotFound(func(w http.ResponseWriter, req *http.Request) {
+		WriteError(w, req, http.StatusNotFound, "not_found", "route not found")
+	})
+	r.MethodNotAllowed(func(w http.ResponseWriter, req *http.Request) {
+		WriteError(w, req, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+	})
+	return r
+}
+
+// Register adds health endpoints to an application router that already owns
+// request ID, recovery, and not-found middleware.
+func (h HealthHandler) Register(r chi.Router) {
 	r.Get("/health/live", func(w http.ResponseWriter, _ *http.Request) {
 		WriteJSON(w, http.StatusOK, map[string]string{"status": "live"})
 	})
 	r.Get("/health/ready", h.ready)
-	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
-		WriteError(w, r, http.StatusNotFound, "not_found", "route not found")
-	})
-	r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
-		WriteError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
-	})
-	return r
 }
 
 func (h HealthHandler) ready(w http.ResponseWriter, r *http.Request) {

@@ -1,6 +1,6 @@
 # Key lifecycle, custody and recovery procedures
 
-**Status:** Phase 0 reviewed design. Executable commands, local key-file format, signer implementation and provider adapters are not yet implemented.
+**Status:** Phase 2 foundation implemented. The versioned local root-key directory, owner-only root files, root-key generation command, provider abstraction, wrapped organization/project key persistence, and one-time human-admin bootstrap are implemented. External KMS/HSM providers and automated rotation/rewrap workers remain future work. Developer verification and independent security review are pending.
 
 ## Hierarchy and separation
 
@@ -24,8 +24,8 @@ Provision the audit signing key independently from the data root-key file and gi
 ## Initial local bootstrap
 
 1. Operator provisions an empty dedicated key directory/volume with ownership restricted to the API/worker service identity and restrictive filesystem permissions. Protect the host/volume with disk encryption and administrative access controls.
-2. Run an explicit initialization command under an authorized operator identity. It generates a 256-bit root key version using the OS cryptographic random source or imports a key from an approved source. Server startup never creates or replaces a missing key.
-3. Write the versioned key file atomically with restrictive mode and ownership. Refuse symlinks, unsafe parent-directory permissions, truncation, duplicate IDs and overwriting an existing version. Never print key bytes or include them in error messages.
+2. Run `go run ./cmd/root-keygen --key-dir <protected-directory> --version <n> --activate` under an authorized operator identity. It generates a 256-bit root key version using the OS cryptographic random source. Server startup never creates or replaces a missing key.
+3. The command writes a versioned key file atomically with owner-only mode and updates a separate active-version pointer. It refuses key-file symlinks, unsafe root-directory permissions and overwriting an existing version. It prints only the non-secret key ID/version, never key bytes.
 4. Create the root key ID/version metadata and initialize organization/project key records. PostgreSQL stores wrapped child key material only.
 5. Verify the configured root key ID/version against database metadata and perform a controlled wrap/unwrap self-check before accepting writes. A mismatch or missing version fails closed.
 6. Before production secrets are written, make and verify an independent protected recovery copy of the root key version. Record custodian, location, key ID/version, creation date and verification outcome outside the secret database; never record key bytes in that inventory.

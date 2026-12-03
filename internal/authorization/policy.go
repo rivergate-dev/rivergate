@@ -1,0 +1,63 @@
+// Package authorization implements Rivergate's default-deny role/action rules.
+package authorization
+
+type Action string
+type Role string
+type ScopeType string
+
+const (
+	ReadMetadata   Action = "secret.metadata.read"
+	ReadValue      Action = "secret.value.read"
+	WriteSecret    Action = "secret.write"
+	ManagePolicy   Action = "policy.manage"
+	ReadAudit      Action = "audit.read"
+	ManageKeys     Action = "key.manage"
+	ManageOrg      Action = "organization.manage"
+	ManageIdentity Action = "identity.manage"
+	IssueBootstrap Action = "bootstrap.issue"
+)
+
+const (
+	Owner        Role = "owner"
+	Admin        Role = "admin"
+	Developer    Role = "developer"
+	SecretReader Role = "secret_reader"
+	Auditor      Role = "auditor"
+	Operator     Role = "operator"
+	SystemAdmin  Role = "system_admin"
+)
+
+const (
+	Organization ScopeType = "organization"
+	Project      ScopeType = "project"
+	Environment  ScopeType = "environment"
+)
+
+// Allows is deliberately a closed, default-deny mapping. In particular,
+// system administration does not grant secret-value access.
+func Allows(role Role, action Action) bool {
+	switch role {
+	case Owner:
+		return action == ReadMetadata || action == ReadValue || action == WriteSecret ||
+			action == ManagePolicy || action == ReadAudit || action == ManageKeys || action == ManageOrg
+	case Admin:
+		return action == ReadMetadata || action == ReadValue || action == WriteSecret ||
+			action == ManagePolicy || action == ReadAudit || action == ManageOrg
+	case Developer:
+		return action == ReadMetadata || action == WriteSecret
+	case SecretReader:
+		return action == ReadMetadata || action == ReadValue
+	case Auditor:
+		return action == ReadMetadata || action == ReadAudit
+	case Operator:
+		return action == ReadMetadata
+	case SystemAdmin:
+		return action == ManageIdentity || action == IssueBootstrap
+	default:
+		return false
+	}
+}
+
+func ValidScope(scope ScopeType) bool {
+	return scope == Organization || scope == Project || scope == Environment
+}

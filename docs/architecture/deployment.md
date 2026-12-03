@@ -1,0 +1,42 @@
+# Deployment architecture
+
+**Status:** Phase 0 proposal.
+
+## Runtime services
+
+- **API:** stateless Go HTTP service; horizontally scalable.
+- **Worker:** Go process for scheduled/async workflows; independently scaled and permissioned.
+- **Dashboard:** static React assets served by a dedicated container or ingress/CDN, configured to the public API origin.
+- **PostgreSQL:** durable primary database; managed/external preferred for production.
+- **Redis:** operational cache/queue/coordination; managed/external preferred for production.
+- **Key provider:** external KMS/HSM or explicitly provisioned software-managed provider.
+
+API and worker use the same released image with distinct commands where practical. Migrations run as a separate one-shot job before new replicas become ready. No node-local state is required. Graceful shutdown prevents dropped leases and incomplete requests.
+
+## Docker Compose profiles
+
+Provide a development/self-hosted Compose profile with API, worker, dashboard, PostgreSQL and Redis, named persistent volumes, health checks, private network, non-root containers, resource limits and a documented bootstrap process. Provide an external-dependency profile that accepts separately configured PostgreSQL and Redis endpoints and TLS. Publish an example `.env.example` containing no real credentials and fail closed when required secrets are absent. Local dev may generate disposable credentials only through an explicit dev-only command.
+
+Production Compose guidance must require TLS termination, backup and restore, external key custody or securely provisioned key files, firewalling, image pinning, and regular upgrades. Compose is not presented as HA.
+
+## Helm/Kubernetes
+
+Chart provides API Deployment/Service, worker Deployment, dashboard Deployment/Service, migration Job, service accounts, ingress or Gateway API routes where supported, NetworkPolicies, PDBs, probes, resource requests/limits, topology spread, pod anti-affinity options, security contexts, read-only root filesystem where compatible, and autoscaling. API and worker have separate service accounts and minimal RBAC. Do not mount encryption root key into dashboard or operator.
+
+PostgreSQL and Redis may be external or bundled as optional dependencies. Values must make each dependency independently configurable. For production HA, external managed databases are recommended; bundled subcharts are an operational convenience, not an implicit production architecture. NetworkPolicy restricts API/worker to required endpoints. Ingress TLS and internal TLS configuration are explicit.
+
+Use Kubernetes Secret, external-secrets mechanism, CSI driver, workload identity, or KMS integration to supply sensitive configuration. Do not place key material in plain Helm values, rendered ConfigMaps, image layers, or Git. Avoid chart hooks that permanently mutate data before application readiness. Upgrade docs describe CRD/schema/app ordering and rollback boundaries.
+
+## High availability
+
+Stateless API replicas share PostgreSQL, Redis and key-provider access. Worker consumers use distributed leases and idempotent state transitions. Configure connection pool max across all replicas and preserve headroom. PostgreSQL primary failover and Redis failover semantics must be tested for the selected service. API may temporarily return dependency errors during failover; do not acknowledge secrets/jobs whose durable state is uncertain.
+
+Use readiness to keep unconfigured/unhealthy replicas out of service, liveness to detect stuck processes, and startup probes for migrations/config/key-provider initialization where required. Avoid readiness checks that cause cascading restarts for transient dependency outages. Termination grace period must cover request drain and job release.
+
+## Secure configuration and bootstrap
+
+Bootstrap is an explicit one-time operation that creates the initial organization/admin identity and key provider reference, then disables or rotates bootstrap credentials. No default admin password or shared token ships in any deployment. Configuration is schema-validated and reports field names without values. Secrets are mounted with minimal permissions or obtained by workload identity. Key recovery material is backed up independently of PostgreSQL.
+
+## Images and release process
+
+Use minimal distroless/non-root runtime images where practical, multi-stage reproducible builds, pinned base images, SBOM, vulnerability review, provenance and signed releases. Pin deployment images by version/digest. CI verifies chart rendering, migration compatibility, container health and upgrade/rollback procedure. Do not claim production readiness from a successful image build alone.

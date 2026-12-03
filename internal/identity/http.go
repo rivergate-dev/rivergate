@@ -159,7 +159,7 @@ func (h *AuthHandler) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookieName, Value: sessionToken, Path: "/", Expires: session.ExpiresAt,
 		MaxAge: int(time.Until(session.ExpiresAt).Seconds()), HttpOnly: true, Secure: h.secure, SameSite: http.SameSiteLaxMode})
-	http.SetCookie(w, &http.Cookie{Name: csrfCookieName, Value: csrf, Path: "/auth", Expires: session.ExpiresAt,
+	http.SetCookie(w, &http.Cookie{Name: csrfCookieName, Value: csrf, Path: "/", Expires: session.ExpiresAt,
 		MaxAge: int(time.Until(session.ExpiresAt).Seconds()), Secure: h.secure, SameSite: http.SameSiteLaxMode})
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
@@ -190,7 +190,7 @@ func (h *AuthHandler) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	clearCookie(w, sessionCookieName, "/", h.secure)
-	clearCookie(w, csrfCookieName, "/auth", h.secure)
+	clearCookie(w, csrfCookieName, "/", h.secure)
 	w.WriteHeader(http.StatusNoContent)
 }
 

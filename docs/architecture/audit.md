@@ -1,6 +1,6 @@
 # Audit engine architecture
 
-**Status:** The audit slice is implemented and was previously developer-verified. Current Phase 2 authentication and key-management code adds audited login/session/bootstrap and key metadata transactions. The current full Phase 2 changes still need developer verification and independent review. Secret APIs, external checkpoint export and break-glass remain out of scope.
+**Status:** The audit foundation is implemented and developer-verified. Phase 2 authentication/key-management and the initial Phase 3 secret API add audited login/session/bootstrap, key metadata, secret mutations and fail-closed value reads. Independent security review, external checkpoint export and break-glass remain out of scope for this implementation.
 
 ## Durability and fail-closed secret reads
 
@@ -35,4 +35,4 @@ The migration installs mutation-rejecting triggers on event and checkpoint rows.
 
 ## Operations and limits
 
-An audit database outage makes authorized secret reads unavailable. Appends set `synchronous_commit=on` and fail closed if PostgreSQL reports `fsync=off`; production failover durability still depends on the deployment's replication policy. Alert on append failures, checkpoint worker health, oldest uncheckpointed chain head, and future export backlog. Do not report zero audit errors when instrumentation cannot determine the state. External export, retention, purge/legal-hold, production DB role separation, and a WORM-specific adapter are not implemented in this milestone. The audit read gate is available for later secret use cases; no secret endpoint exists yet to invoke it. Authentication success, logout, bootstrap issuance/claim, tenant creation/membership changes and key creation append audit events in the same PostgreSQL transaction as their state changes.
+An audit database outage makes authorized secret reads unavailable. Appends set `synchronous_commit=on` and fail closed if PostgreSQL reports `fsync=off`; production failover durability still depends on the deployment's replication policy. Alert on append failures, checkpoint worker health, oldest uncheckpointed chain head, and future export backlog. Do not report zero audit errors when instrumentation cannot determine the state. External export, retention, purge/legal-hold, production DB role separation, and a WORM-specific adapter are not implemented in this milestone. The initial Phase 3 value endpoints now use the read gate. Authentication success, logout, bootstrap issuance/claim, tenant creation/membership changes and key creation append audit events in the same PostgreSQL transaction as their state changes; secret writes and their audit events are also transactional.

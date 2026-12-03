@@ -11,10 +11,13 @@ import (
 
 	"github.com/rivergate-dev/rivergate/internal/config"
 	"github.com/rivergate-dev/rivergate/internal/identity"
+	"github.com/rivergate-dev/rivergate/internal/audit"
+	"github.com/rivergate-dev/rivergate/internal/keymanagement"
 	"github.com/rivergate-dev/rivergate/internal/keyprovider"
 	"github.com/rivergate-dev/rivergate/internal/platform/logging"
 	"github.com/rivergate-dev/rivergate/internal/platform/postgres"
 	"github.com/rivergate-dev/rivergate/internal/platform/redispool"
+	"github.com/rivergate-dev/rivergate/internal/secrets"
 	"github.com/rivergate-dev/rivergate/internal/server"
 )
 
@@ -66,10 +69,30 @@ func run() error {
 	if err != nil {
 		return errors.New("configure human authentication")
 	}
+	auditStore, err := audit.NewPostgresStore(db)
+	if err != nil {
+		return errors.New("configure durable audit store")
+	}
+	identityStore, err := identity.NewStore(db, auditStore)
+	if err != nil {
+		return errors.New("configure identity store")
+	}
+	keyService, err := keymanagement.NewService(db, rootKeys, auditStore)
+	if err != nil {
+		return errors.New("configure key management")
+	}
+	secretService, err := secrets.NewService(db, auditStore, identityStore, keyService)
+	if err != nil {
+		return errors.New("configure secret service")
+	}
+	secretAPI, err := secrets.NewHandler(secretService, identityStore)
+	if err != nil {
+		return errors.New("configure secret API")
+	}
 
 	httpServer := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           server.NewHandler(logger, db, cache, auth),
+		Handler:           server.NewHandler(logger, db, cache, auth, secretAPI),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout.Std(),
 		ReadTimeout:       cfg.ReadTimeout.Std(),
 		WriteTimeout:      cfg.WriteTimeout.Std(),

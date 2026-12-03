@@ -1,6 +1,6 @@
 # Local development
 
-Phase 1 provides the API/worker process shells, PostgreSQL and Redis connectivity, versioned SQL migration runner, health routes, and a React dashboard shell. Phase 2 implementation includes audit integrity, AES-256-GCM envelope primitives, a versioned local root-key provider, wrapped organization/project key metadata, OIDC human authentication, one-time bootstrap, hashed sessions, CSRF validation, tenant membership and default-deny authorization. Developer verification and independent security review remain before Phase 3. Secret APIs, rotation workers and production deployment are not implemented.
+Phase 1 provides the API/worker process shells, PostgreSQL and Redis connectivity, versioned SQL migration runner, health routes, and a React dashboard shell. Phase 2 adds audit integrity, AES-256-GCM envelope primitives, a versioned local root-key provider, wrapped organization/project key metadata, OIDC human authentication, one-time bootstrap, hashed sessions, CSRF validation, tenant membership and default-deny authorization; the developer reported its unit/integration tests, lint, build and Compose validation passed. Phase 3 has begun with organization/project/environment and encrypted secret version APIs described in [the API contract](../architecture/secrets-api.md). Key rotation workers, dashboard workflows and production deployment are not implemented.
 
 ## Prerequisites
 

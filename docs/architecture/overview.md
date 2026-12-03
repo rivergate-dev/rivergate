@@ -1,6 +1,6 @@
 # Rivergate architecture overview
 
-**Status:** Phase 0 decisions accepted. Phase 1 is complete. Phase 2 security foundations are implemented; developer verification and independent security review remain before Phase 3. No secret API work has started.
+**Status:** Phase 0 decisions accepted. Phase 1 and Phase 2 are implemented; developer verification passed. Phase 3 core secret API work is in progress. Independent security review and OIDC/bootstrap operational smoke remain gates before broader rollout.
 
 ## Product shape
 
@@ -111,8 +111,8 @@ Start the Go modules and independent build targets in Phase 1. The operator can 
 |---|---|---|
 | 0 Architecture | this design, ADRs, data and trust boundaries, unresolved decisions | security/key custody and tenant boundary approvals recorded |
 | 1 Foundation | **Complete:** repo, config, PG/Redis clients, migrations, API/worker shells, CI, Compose, health, dashboard and tests | developer-reported PostgreSQL/Redis integration passed; all Compose services reported healthy |
-| 2 Security foundation | **Implementation complete; developer verification and independent review pending:** audit, envelope encryption/key hierarchy, local root provider, OIDC human authentication, one-time bootstrap, hashed sessions, CSRF, tenant membership and default-deny authorization | developer-reported formatting, dependency resolution, unit/integration tests, vet/build; security architecture reviewed; bootstrap/recovery and key compromise/rotation procedures reviewed; no Phase 3 work until exit evidence is accepted |
-| 3 Core secrets | org/project/env, metadata, immutable versions, read/write/rollback | API contract and transaction invariants covered |
+| 2 Security foundation | **Implementation and developer verification complete:** audit, envelope encryption/key hierarchy, local root provider, OIDC human authentication, one-time bootstrap, hashed sessions, CSRF, tenant membership and default-deny authorization | user-reported unit/integration tests, lint, build and Compose validation passed; independent security review and bootstrap/OIDC smoke remain rollout gates |
+| 3 Core secrets | **In progress:** org/project/env, metadata, immutable versions, read/write/rollback | API contract and transaction invariants covered; remaining work is listed in [secrets API contract](secrets-api.md) |
 | 4 Delivery clients | OpenAPI, CLI, SDK, token lifecycle | clients use public API and documented auth |
 | 5 Dashboard | one unified management UI | complete workflows and permission/accessibility review |
 | 6 Rotation and dynamic credentials | durable worker flows and provider interfaces | retry, crash, duplicate, expiry and recovery scenarios validated |
@@ -122,6 +122,6 @@ Start the Go modules and independent build targets in Phase 1. The operator can 
 
 ## Open decisions
 
-See [decision register](../decisions/README.md). The product owner selected local root-key custody initially, organization-level KEKs, project-level encryption keys, unique DEKs per secret version, and hash-chained audit records with separately signed checkpoints. ADR-0006 requires fail-closed secret reads and explicitly defers break-glass to a future separately designed and authorized capability. Audit retention, external checkpoint export, production database role separation, and customer RPO/RTO remain open. Phase 1 and Phase 2 implementation are complete; Phase 2 still needs developer verification and independent security review before Phase 3 begins.
+See [decision register](../decisions/README.md). The product owner selected local root-key custody initially, organization-level KEKs, project-level encryption keys, unique DEKs per secret version, and hash-chained audit records with separately signed checkpoints. ADR-0006 requires fail-closed secret reads and explicitly defers break-glass to a future separately designed and authorized capability. Audit retention, external checkpoint export, production database role separation, and customer RPO/RTO remain open. Phase 1 and Phase 2 implementation are complete; Phase 3 is proceeding by explicit user direction while independent security review and OIDC/bootstrap smoke remain broader rollout gates.
 
-The Phase 2 scope, explicit limits and exit evidence are summarized in the [security foundation closeout](phase-2-security-foundation.md).
+The Phase 2 scope, explicit limits and exit evidence are summarized in the [security foundation closeout](phase-2-security-foundation.md). The first Phase 3 routes are described in the [secrets API contract](secrets-api.md).

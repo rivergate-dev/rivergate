@@ -1,6 +1,6 @@
 # Phase 2 security foundation closeout
 
-**Status:** Implementation and developer verification complete; independent security review pending. Phase 3 has not started.
+**Status:** Phase 2 implementation and developer verification complete; independent security review pending. Phase 3 core API work has started under explicit user authorization.
 
 ## Implemented scope
 
@@ -36,7 +36,7 @@ Developer-run verification reported on 2026-12-04 passed:
 
 The identity integration suite uses synthetic OIDC claims and a disposable system-role fixture; it deliberately does not consume the installation-wide bootstrap credential. Bootstrap claim/replay and configured-provider OIDC login still need an operational smoke exercise against a disposable database/provider. Independent reviewers should inspect OIDC/session/CSRF handling, bootstrap issuance and recovery limits, key custody and loss response, crypto/AAD contracts, tenant role decisions and query scopes, audit transaction behavior, plus backup/recovery/compromise/rotation runbooks.
 
-Do not begin Phase 3 core secret APIs until the revised architecture receives independent security review and the bootstrap/OIDC operational smoke exercise is recorded. Every future secret-value read must authorize first and must not return bytes unless its durable audit success event commits.
+The user explicitly authorized Phase 3 implementation before the independent security review and bootstrap/OIDC operational smoke exercise. Those checks remain gates before broader rollout. Every secret-value read must authorize first and must not return bytes unless its durable audit success event commits.
 
 ## Design records
 

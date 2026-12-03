@@ -1,12 +1,12 @@
 # Backend architecture
 
-**Status:** Revised design; Phase 1 foundation complete. Phase 2 implementation is in place, with developer verification and security review pending.
+**Status:** Phase 1 and Phase 2 implementation complete; developer verification passed. Initial Phase 3 secret API implementation is in progress; independent security review and OIDC/bootstrap smoke remain rollout gates.
 
 ## Runtime topology
 
 The root Go module is `github.com/rivergate-dev/rivergate` and uses `cmd/server`, `cmd/worker`, and `cmd/migrate`. The API and worker share internal packages but have separate entry points and process roles. The migration command is a one-shot deployment job; application instances never auto-run schema changes at startup. The dashboard is an independent npm package under `dashboard/`; the Kubernetes Operator will receive a separate Go module when its milestone starts.
 
-The foundation uses Go 1.27, [`chi` v5.4.0](https://github.com/go-chi/chi/releases) for routing, [`pgx` v5.13.0](https://github.com/jackc/pgx/blob/master/CHANGELOG.md)/`pgxpool` for PostgreSQL, [`go-redis` v9.24.1](https://github.com/redis/go-redis/releases) for Redis, and `go-oidc`/`oauth2` for human OIDC. Dependencies are pinned in `go.mod` and `dashboard/package-lock.json`; Go checksum updates are pending developer dependency resolution. These versions were selected from upstream release information; update them through routine dependency review. Use Go `slog` for structured logs. Use explicit interfaces around infrastructure at module boundaries, without abstracting every query or adding a generic repository framework.
+The foundation uses Go 1.27, [`chi` v5.4.0](https://github.com/go-chi/chi/releases) for routing, [`pgx` v5.13.0](https://github.com/jackc/pgx/blob/master/CHANGELOG.md)/`pgxpool` for PostgreSQL, [`go-redis` v9.24.1](https://github.com/redis/go-redis/releases) for Redis, and `go-oidc`/`oauth2` for human OIDC. Dependencies are pinned in `go.mod`, `go.sum`, and `dashboard/package-lock.json`; the developer reported a successful Go build after resolving dependency checksums. These versions were selected from upstream release information; update them through routine dependency review. Use Go `slog` for structured logs. Use explicit interfaces around infrastructure at module boundaries, without abstracting every query or adding a generic repository framework.
 
 ## Phase 1 implementation status: complete
 
@@ -19,7 +19,7 @@ The foundation uses Go 1.27, [`chi` v5.4.0](https://github.com/go-chi/chi/releas
 - `dashboard/` initializes React, TypeScript, Vite, Tailwind, TanStack Query, React Router, shadcn/ui configuration, ESLint and Vitest.
 - CI runs Go tests/vet/build, dashboard lint/tests/build and Compose configuration validation.
 
-The developer ran the PostgreSQL/Redis integration target successfully and reported healthy PostgreSQL, Redis, API, worker and dashboard containers. Phase 1 is complete. Phase 2 now includes audit append/read gate and signed checkpoints, cryptographic envelope/key hierarchy, local root provider, OIDC human sign-in, one-time bootstrap, hashed sessions/CSRF verifiers, tenant membership, and default-deny authorization. Secret APIs have not started. Developer verification and independent security review remain Phase 2 exit conditions.
+The developer reported successful Phase 2 unit/integration tests, lint, build, and Compose validation. Phase 2 includes audit append/read gate and signed checkpoints, cryptographic envelope/key hierarchy, local root provider, OIDC human sign-in, one-time bootstrap, hashed sessions/CSRF verifiers, tenant membership, and default-deny authorization. Phase 3 now has an initial authenticated API and encrypted version store; see [secrets API contract](secrets-api.md). It does not yet have OpenAPI generation, idempotency keys, rate limiting, or dashboard workflows. Independent security review and OIDC/bootstrap smoke remain rollout gates.
 
 ## Dependency direction
 
@@ -48,20 +48,29 @@ Recommended internal package responsibilities:
 
 ## API contract
 
-Public paths are rooted at `/api/v1`; public behavior is specified in checked-in OpenAPI. All client apps use this contract. Example resource shape:
+Public paths are rooted at `/api/v1`. The initial internal contract is documented in [secrets-api.md](secrets-api.md); OpenAPI generation is still outstanding. Example resource shape:
 
 ```text
+POST   /api/v1/organizations
+GET    /api/v1/organizations
+GET    /api/v1/organizations/{org}/members
+POST   /api/v1/organizations/{org}/members
 GET    /api/v1/organizations/{org}/projects
+POST   /api/v1/organizations/{org}/projects
 GET    /api/v1/organizations/{org}/projects/{project}/environments
+POST   /api/v1/organizations/{org}/projects/{project}/environments
 GET    /api/v1/organizations/{org}/projects/{project}/environments/{env}/secrets
 POST   /api/v1/organizations/{org}/projects/{project}/environments/{env}/secrets
 GET    /api/v1/organizations/{org}/projects/{project}/environments/{env}/secrets/{secret}
+PUT    /api/v1/organizations/{org}/projects/{project}/environments/{env}/secrets/{secret}
+DELETE /api/v1/organizations/{org}/projects/{project}/environments/{env}/secrets/{secret}
 GET    /api/v1/organizations/{org}/projects/{project}/environments/{env}/secrets/{secret}/versions
-POST   /api/v1/organizations/{org}/projects/{project}/environments/{env}/secrets/{secret}/versions
+GET    /api/v1/organizations/{org}/projects/{project}/environments/{env}/secrets/{secret}/versions/{version}
+GET    /api/v1/organizations/{org}/projects/{project}/environments/{env}/secrets/{secret}/value
 POST   /api/v1/organizations/{org}/projects/{project}/environments/{env}/secrets/{secret}/rollback
 ```
 
-The list and metadata endpoints never include values. Retrieval is a distinct explicit operation and requires a specific authorization action. Secret values are in request/response bodies only, never path, query, headers, logs, or error text. Create/update use `Idempotency-Key` for safe client retries. List APIs use opaque cursor pagination, stable ordering, bounded page sizes, and tenant-scoped queries.
+The list and metadata endpoints never include values. Retrieval is a distinct explicit operation and requires a specific authorization action. Secret values are in request/response bodies only, never path, query, headers, logs, or error text. The initial API uses bounded cursor/limit pagination and tenant-scoped queries. Idempotency keys and broader cursor support remain follow-up work.
 
 Return a stable error envelope (`code`, safe `message`, `request_id`, optional field errors). Do not reveal whether a resource exists across an unauthorized tenant boundary; use a consistent not-found/denied policy. Include a request/correlation ID, apply authentication then authorization then validation/use case, and add an audit record for security-relevant outcomes. Rate limits are per principal and source with stricter limits on auth and secret reads.
 
@@ -77,7 +86,7 @@ Dashboard auth should use secure, HttpOnly, SameSite cookies over TLS and CSRF p
 
 ## Transaction and error boundaries
 
-Use PostgreSQL transactions for version creation, current-version pointer update, idempotency result, audit event, and outbox creation where applicable. Keep external KMS calls outside long-running SQL transactions when possible; reserve the version/job state, perform bounded KMS work, then finalize with a compare-and-swap state transition. If failure leaves an uncertain outcome, record a recoverable state and reconcile rather than guessing.
+Use PostgreSQL transactions for version creation, current-version pointer update, and audit event. Keep external KMS calls outside long-running SQL transactions when possible; reserve the version/job state, perform bounded KMS work, then finalize with a compare-and-swap state transition. If failure leaves an uncertain outcome, record a recoverable state and reconcile rather than guessing. The local-only Phase 3 slice does not yet include external KMS calls, idempotency records, or outbox workflows.
 
 Errors are typed at module boundaries and mapped once to the API contract. Include wrapped cause only in protected internal logs; client messages are static/sanitized. Never ignore errors from audit, cryptography, authorization, migration, transaction commit, or job acknowledgement.
 

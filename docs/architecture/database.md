@@ -1,6 +1,6 @@
 # Database architecture
 
-**Status:** Revised design. Phase 2 implements identity, organization membership, policy binding, session, bootstrap credential, key metadata and audit tables; Phase 3 resource/version schemas remain proposed.
+**Status:** Revised design. Phase 2 implements identity, organization membership, policy binding, session, bootstrap credential, key metadata and audit tables. Migration `000005_core_secrets.sql` begins Phase 3 with tenant-scoped project, environment, secret, and immutable encrypted-version tables.
 
 ## Principles
 
@@ -11,6 +11,8 @@ Use UUID identifiers (random UUIDv4 or UUIDv7 after compatibility review) and UT
 ## Proposed logical schema
 
 The list is conceptual; normalize only where it supports constraints and access patterns.
+
+Migration `000005_core_secrets.sql` implements the initial Phase 3 `projects`, `environments`, `secrets`, and `secret_versions` tables. Tenant ownership is carried through composite keys/foreign keys; the current version pointer is a deferred composite foreign key so a new secret and its first version can be committed atomically with the audit event.
 
 | Table | Important columns and invariants |
 |---|---|

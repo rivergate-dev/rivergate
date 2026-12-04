@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/rivergate-dev/rivergate/internal/identity"
@@ -71,23 +72,38 @@ func (h *Handler) authenticate(write bool) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Pragma", "no-cache")
-			cookie, err := r.Cookie(apiSessionCookie)
-			if err != nil {
-				httpx.WriteError(w, r, http.StatusUnauthorized, "unauthenticated", "authentication required")
-				return
+			var session identity.Session
+			var err error
+			var sessionCookieValue string
+			bearer := false
+			authorization := strings.TrimSpace(r.Header.Get("Authorization"))
+			if authorization != "" {
+				parts := strings.Fields(authorization)
+				if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+					httpx.WriteError(w, r, http.StatusUnauthorized, "unauthenticated", "authentication required")
+					return
+				}
+				bearer = true
+				session, err = h.identities.LookupAPIToken(r.Context(), parts[1])
+			} else {
+				cookie, err := r.Cookie(apiSessionCookie)
+				if err == nil {
+					sessionCookieValue = cookie.Value
+					session, err = h.identities.LookupSession(r.Context(), cookie.Value)
+				}
 			}
-			session, err := h.identities.LookupSession(r.Context(), cookie.Value)
 			if err != nil {
+				w.Header().Set("WWW-Authenticate", `Bearer realm="rivergate"`)
 				httpx.WriteError(w, r, http.StatusUnauthorized, "unauthenticated", "authentication required")
 				return
 			}
 			ctx := withRequestID(r.Context(), httpx.RequestIDFromContext(r.Context()))
 			ctx = contextWithPrincipal(ctx, session.PrincipalID)
-			if write {
+			if write && !bearer {
 				csrfCookie, cookieErr := r.Cookie(apiCSRFCookie)
 				csrfHeader := r.Header.Get("X-CSRF-Token")
 				if cookieErr != nil || subtle.ConstantTimeCompare([]byte(csrfHeader), []byte(csrfCookie.Value)) != 1 ||
-					h.identities.ValidateCSRF(r.Context(), cookie.Value, csrfCookie.Value) != nil {
+					h.identities.ValidateCSRF(r.Context(), sessionCookieValue, csrfCookie.Value) != nil {
 					httpx.WriteError(w, r, http.StatusForbidden, "csrf_failed", "request could not be verified")
 					return
 				}

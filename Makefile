@@ -15,7 +15,7 @@ help:
 	  'make test              Run Go and dashboard unit tests' \
 	  'make test-integration  Run PostgreSQL, Redis, audit, key and identity integration tests' \
 	  'make lint              Run Go vet and frontend lint' \
-	  'make build             Build Go services and the dashboard'
+	  'make build             Build Go services, CLI and dashboard'
 
 dev-init:
 	@./scripts/dev-init.sh
@@ -47,7 +47,7 @@ migrate:
 test: test-go test-frontend
 
 test-go:
-	go test ./cmd/... ./internal/...
+	go test ./api/... ./cmd/... ./internal/... ./sdk/...
 
 test-frontend:
 	cd dashboard && npm test -- --run
@@ -63,11 +63,13 @@ test-integration:
 	go test -tags=integration ./internal/platform/integration/...
 
 lint:
-	go vet ./cmd/... ./internal/...
+	go vet ./api/... ./cmd/... ./internal/... ./sdk/...
 	cd dashboard && npm run lint
 
 build:
 	go build ./cmd/server ./cmd/worker ./cmd/migrate ./cmd/audit-keygen ./cmd/root-keygen ./cmd/bootstrap-admin
+	mkdir -p bin
+	go build -trimpath -o bin/rivergate ./cmd/rivergate
 	cd dashboard && npm run build
 
 clean:

@@ -14,6 +14,8 @@ The list is conceptual; normalize only where it supports constraints and access 
 
 Migration `000005_core_secrets.sql` implements the Phase 3 `projects`, `environments`, `secrets`, and `secret_versions` tables. Migration `000006_secret_access_policies.sql` enables secret-scope policy bindings and enforces organization-unique environment and secret IDs. Tenant ownership is carried through composite keys/foreign keys; the current version pointer is a deferred composite foreign key so a new secret and its first version can be committed atomically with the audit event.
 
+Migration `000007_api_tokens.sql` implements principal-bound personal API tokens for Phase 4. The older conceptual `machine_identities` and `access_tokens` rows below describe a separate future machine credential model; they are not the Phase 4 user-token schema.
+
 | Table | Important columns and invariants |
 |---|---|
 | `organizations` | `organization_id`, unique `slug`, `display_name`, state, timestamps |
@@ -22,6 +24,7 @@ Migration `000005_core_secrets.sql` implements the Phase 3 `projects`, `environm
 | `system_role_bindings` | initial `system_admin` grant from one-time bootstrap; no secret-value permission |
 | `policy_bindings` | organization/project/environment/secret scoped principal role bindings; child resources inherit parent bindings; default-deny action policy |
 | `auth_sessions` | SHA-256 session and CSRF verifiers, identity, expiry and revocation; no raw browser token |
+| `api_tokens` | principal-bound token ID, SHA-256 verifier, name, expiry and revocation; raw bearer token is returned once and never stored |
 | `bootstrap_credentials` | singleton one-time token SHA-256 verifier, expiry and consumption metadata; no raw credential |
 | `teams`, `team_memberships` | organization-scoped team identity and membership |
 | `projects` | `id`, `organization_id`, slug, state; `UNIQUE(organization_id,id)` and scoped slug uniqueness |
@@ -30,8 +33,8 @@ Migration `000005_core_secrets.sql` implements the Phase 3 `projects`, `environm
 | `secret_versions` | `id`, org/project/env/secret IDs, monotonic logical version, created-by/time and immutable user-visible version metadata |
 | `secret_version_envelopes` | immutable envelope revision ID, secret-version ID, ciphertext, nonce, algorithm, wrapped DEK, project/org/root key IDs and versions, parent-wrap metadata, crypto/AAD format versions, created-at; one active revision pointer per logical version |
 | `key_records` | non-secret key metadata and wrapped child key bytes for organization KEKs/project keys: provider, parent key ID/version, scope, key ID/version, wrapped key material, lifecycle state and timestamps; never plaintext root/KEK/project key material |
-| `machine_identities` | org/scope, name, issuer/audience/config, status, expiry policy |
-| `access_tokens` | identity, token hash/verifier, scope, created/expiry/revocation metadata; never raw token |
+| `machine_identities` | future independent machine principal: org/scope, name, issuer/audience/config, status, expiry policy |
+| `access_tokens` | future machine identity token verifier and scope metadata; not implemented by Phase 4 personal tokens |
 | `rotation_policies` | org/project/secret scope, provider type, encrypted provider config reference, schedule, retry/policy version |
 | `jobs` | durable job state, kind/schema version, idempotency key, tenant/resource, non-secret payload, lease/attempt/status, redacted error code |
 | `outbox_events` | job/event ID, version, destination, created/delivered time, attempts; payload non-sensitive |

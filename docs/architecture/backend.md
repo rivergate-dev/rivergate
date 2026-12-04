@@ -1,6 +1,6 @@
 # Backend architecture
 
-**Status:** Phase 1 and Phase 2 implementation complete; developer verification passed. Phase 3 core secrets-management implementation is complete and awaiting developer verification. Independent security review and OIDC/bootstrap smoke remain rollout gates.
+**Status:** Phases 1–3 implementation and developer-reported verification complete. Phase 4 OpenAPI, personal API tokens, Go SDK and CLI are implemented; manual verification remains pending. Independent security review and OIDC/bootstrap smoke remain rollout gates.
 
 ## Runtime topology
 
@@ -19,7 +19,7 @@ The foundation uses Go 1.27, [`chi` v5.4.0](https://github.com/go-chi/chi/releas
 - `dashboard/` initializes React, TypeScript, Vite, Tailwind, TanStack Query, React Router, shadcn/ui configuration, ESLint and Vitest.
 - CI runs Go tests/vet/build, dashboard lint/tests/build and Compose configuration validation.
 
-The developer reported successful Phase 2 unit/integration tests, lint, build, and Compose validation. Phase 2 includes audit append/read gate and signed checkpoints, cryptographic envelope/key hierarchy, local root provider, OIDC human sign-in, one-time bootstrap, hashed sessions/CSRF verifiers, tenant membership, and default-deny authorization. Phase 3 implements organization/project/environment lifecycle, secret versions and retrieval, scoped access policies, and audited soft deletion; see [secrets API contract](secrets-api.md). The current Phase 3 implementation has not been tested by the developer. OpenAPI/CLI/SDK, dashboard workflows, rotation, dynamic credentials, and retention/purge are later roadmap work. Independent security review and OIDC/bootstrap smoke remain rollout gates.
+The developer reported successful Phase 2 unit/integration tests, lint, build, and Compose validation. Phase 2 includes audit append/read gate and signed checkpoints, cryptographic envelope/key hierarchy, local root provider, OIDC human sign-in, one-time bootstrap, hashed sessions/CSRF verifiers, tenant membership, and default-deny authorization. Phase 3 implements organization/project/environment lifecycle, secret versions and retrieval, scoped access policies, and audited soft deletion; developer-reported verification passed. Phase 4 adds a served OpenAPI document, principal-bound personal tokens, SDK, and CLI. See the [developer API guide](../api/developer-guide.md). Manual Phase 4 verification remains pending. Dashboard workflows, rotation, dynamic credentials, and retention/purge are later roadmap work. Independent security review and OIDC/bootstrap smoke remain rollout gates.
 
 ## Dependency direction
 
@@ -35,7 +35,7 @@ Domain types must not import HTTP, Redis, pgx, or vendor SDKs. The crypto packag
 
 Recommended internal package responsibilities:
 
-- `identity`: login/OIDC, sessions, API tokens, machine identities, membership lookup.
+- `identity`: login/OIDC, sessions, personal API tokens, membership lookup. Independent machine identities remain deferred.
 - `authorization`: normalized principal/resource/action checks, role bindings, policy evaluation and decision reason codes.
 - `secrets`: the Phase 3 feature module for organization, project, environment, policy and secret use cases. It stays one Go package, grouped by resource in files, while the domain is small; extract a package only when a stable interface and independent ownership justify it.
 - `versioning`: immutable version allocation, current pointer and rollback-as-new-version semantics.
@@ -47,7 +47,7 @@ Recommended internal package responsibilities:
 
 ## API contract
 
-Public paths are rooted at `/api/v1`. The current Phase 3 route contract is documented in [secrets-api.md](secrets-api.md); Phase 4 will define the stable generated OpenAPI contract. Example resource shape:
+Public resource paths are rooted at `/api/v1`. The canonical OpenAPI 3.1 document is [`api/openapi.yaml`](../../api/openapi.yaml), also served from `/openapi.yaml`. Phase 3 resource behavior and storage invariants are described in [secrets-api.md](secrets-api.md); CLI, SDK and authentication usage are in the [developer guide](../api/developer-guide.md). Example resource shape:
 
 ```text
 POST   /api/v1/organizations
@@ -89,11 +89,11 @@ For responses containing values, set `Cache-Control: no-store`, disable intermed
 
 ## Identity and authorization flow
 
-Resolve a principal from a verified session, access token, or workload identity. Normalize its organization memberships and machine scopes. Every protected use case receives an explicit actor, tenant, resource, action, and request ID; use cases must not infer tenant context from an untrusted path alone. Check access to organization, project, environment and operation. Query predicates include organization and parent IDs even after policy evaluation.
+Resolve a principal from a verified browser session or personal API token. Phase 4 tokens map to an existing OIDC human principal; independent workload identities and machine scopes remain future work. Every protected use case receives an explicit actor, tenant, resource, action, and request ID; use cases must not infer tenant context from an untrusted path alone. Check access to organization, project, environment and operation. Query predicates include organization and parent IDs even after policy evaluation.
 
 Initial policy model: RBAC roles with scoped bindings (organization, project, environment, secret) and a small explicit action set. Project permissions inherit to environments and secrets; environment permissions inherit to secrets. Add condition language only when concrete product requirements justify it. Default deny; separate read-metadata from read-value, create/update/delete, version rollback, key admin, policy admin, and audit access. Administrative override is explicit, audited, and not implied by a frontend role label.
 
-Dashboard auth should use secure, HttpOnly, SameSite cookies over TLS and CSRF protection for state-changing browser requests. Do not store long-lived access tokens in browser local storage. Machine tokens are high-entropy, scoped, expiring, revocable and shown once; persist a verifier/hash, not the raw token. OIDC issuer/client settings are explicit configuration, and redirect URI allowlists are exact.
+Dashboard auth should use secure, HttpOnly, SameSite cookies over TLS and CSRF protection for state-changing browser requests. Do not store long-lived access tokens in browser local storage. Phase 4 personal tokens are principal-bound, high-entropy, expiring within 90 days, revocable and shown once; persist a verifier/hash, not the raw token. These tokens inherit the principal's policies and do not provide independent service scopes. OIDC issuer/client settings are explicit configuration, and redirect URI allowlists are exact.
 
 ## Transaction and error boundaries
 
@@ -113,7 +113,7 @@ On shutdown, stop accepting work, drain in-flight HTTP requests, stop claiming j
 
 ## API evolution
 
-Version public routes and schemas. OpenAPI is the source of truth for public request/response types; generated clients are checked for drift. Additive changes are preferred; breaking changes require a new version and a deprecation period. Encryption-at-rest format version is separate from public API version. Audit event schemas and queued job schema include explicit versions and upgrade handling.
+Version public routes and schemas. `api/openapi.yaml` is the canonical public contract; the current Go SDK is handwritten and should gain conformance checks as the API stabilizes. Additive changes are preferred; breaking changes require a new version and a deprecation period. Encryption-at-rest format version is separate from public API version. Audit event schemas and queued job schema include explicit versions and upgrade handling.
 
 ## Phase 2 audit track
 

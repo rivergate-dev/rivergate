@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/rivergate-dev/rivergate/api"
 	"github.com/rivergate-dev/rivergate/internal/identity"
 	"github.com/rivergate-dev/rivergate/internal/platform/httpx"
 	"github.com/rivergate-dev/rivergate/internal/secrets"
@@ -15,6 +16,7 @@ func NewHandler(logger *slog.Logger, database, redis httpx.Dependency, auth *ide
 	r.Use(httpx.RequestID)
 	r.Use(httpx.Recoverer(logger))
 	httpx.HealthHandler{Database: database, Redis: redis}.Register(r)
+	r.Get("/openapi.yaml", api.OpenAPIHandler)
 	if auth != nil {
 		auth.Register(r)
 	}

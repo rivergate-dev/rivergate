@@ -83,6 +83,9 @@ func (h *AuthHandler) Register(r chi.Router) {
 	r.Get("/auth/session", authResponseHeaders(h.session))
 	r.Post("/auth/logout", authResponseHeaders(h.logout))
 	r.Post("/auth/bootstrap/claim", authResponseHeaders(h.claimBootstrap))
+	r.Get("/auth/tokens", authResponseHeaders(h.listAPITokens))
+	r.Post("/auth/tokens", authResponseHeaders(h.createAPIToken))
+	r.Delete("/auth/tokens/{token}", authResponseHeaders(h.revokeAPIToken))
 }
 
 func authResponseHeaders(next http.HandlerFunc) http.HandlerFunc {

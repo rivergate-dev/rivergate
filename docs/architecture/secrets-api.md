@@ -1,8 +1,8 @@
 # Phase 3 core secrets API
 
-**Status:** Phase 3 core implementation is in place and awaiting developer verification. This documents the current server routes; it is not the stable, generated OpenAPI contract planned for Phase 4.
+**Status:** Phase 3 implementation and developer-reported verification complete. This file explains resource behavior; the canonical Phase 4 OpenAPI 3.1 contract is [`../../api/openapi.yaml`](../../api/openapi.yaml).
 
-All routes use `/api/v1`, require an active OIDC browser session, and return `Cache-Control: no-store`. Mutations require the session CSRF cookie and matching `X-CSRF-Token` header. Values are accepted only in JSON request bodies and never appear in metadata/list responses, audit records, error messages, or application logs.
+All resource routes use `/api/v1` and accept either an active OIDC browser session or a valid personal bearer token. Browser-session mutations require the session CSRF cookie and matching `X-CSRF-Token` header; bearer requests do not use CSRF. Responses use `Cache-Control: no-store`. Values are accepted only in JSON request bodies and never appear in metadata/list responses, audit records, error messages, or application logs.
 
 ## Organization and access control
 
@@ -59,7 +59,7 @@ Secret bodies contain `name`, `type`, `value`, and optional `description`, `tags
 
 ## Phase boundaries
 
-The core Phase 3 requirements are organization/project/environment resources, secret CRUD and metadata, immutable version history, explicit retrieval, rollback-as-new-version, and scoped access policies. Phase 4 will define the stable OpenAPI contract, CLI, SDK, and developer-facing API documentation. The unified dashboard is Phase 5. Rotation, dynamic credentials, retention/purge operations, and disaster-recovery workflows belong to later milestones. Automated key rotation and recovery remain governed by [ADR-0005](../decisions/0005-tenant-isolation.md).
+The core Phase 3 requirements are organization/project/environment resources, secret CRUD and metadata, immutable version history, explicit retrieval, rollback-as-new-version, and scoped access policies. Phase 4's OpenAPI, CLI, SDK, personal token lifecycle, and developer-facing documentation are described in the [developer guide](../api/developer-guide.md) and [ADR-0009](../decisions/0009-personal-api-tokens.md). The unified dashboard is Phase 5. Rotation, dynamic credentials, retention/purge operations, and disaster-recovery workflows belong to later milestones. Automated key rotation and recovery remain governed by [ADR-0005](../decisions/0005-tenant-isolation.md).
 
 ## Code organization
 

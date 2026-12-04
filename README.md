@@ -1,10 +1,11 @@
 # Rivergate
 
-Rivergate is an open-source secrets management platform. Phase 1 and Phase 2 foundations are implemented and developer-verified. Phase 3 core secrets management is implemented and awaiting developer verification.
+Rivergate is an open-source secrets management platform. Phases 1–3 are implemented and developer-verified based on the developer's reported checks. Phase 4 API, Go SDK, CLI and developer documentation are implemented and awaiting manual verification.
 
 ## Repository layout
 
-- `cmd/server`, `cmd/worker`, `cmd/migrate`, `cmd/root-keygen`, `cmd/audit-keygen`, `cmd/bootstrap-admin`: Go process and explicit credential provisioning commands.
+- `cmd/server`, `cmd/worker`, `cmd/migrate`, `cmd/root-keygen`, `cmd/audit-keygen`, `cmd/bootstrap-admin`, `cmd/rivergate`: Go processes, provisioning commands and public API CLI.
+- `api/openapi.yaml`, `sdk/go/rivergate`: canonical OpenAPI contract and Go SDK.
 - `internal/`: configuration, platform adapters, identity, authorization, cryptography, key management and secret API modules.
 - `internal/platform/migrations/sql`: ordered, embedded PostgreSQL migrations.
 - `dashboard/`: React, TypeScript, Vite, Tailwind CSS, TanStack Query and routing foundation.
@@ -31,9 +32,13 @@ Implemented foundations include AES-256-GCM envelopes and canonical AAD, version
 
 Phase 2 excludes machine identities, external KMS/HSM adapters, automated key rotation/rewrap, external checkpoint export/WORM integration, break-glass and production deployment guarantees. A future break-glass capability requires a separate security design and explicit authorization.
 
-## Phase 3 status: core implementation complete; verification pending
+## Phase 3 status: complete
 
-The API supports organization, project, environment and secret lifecycle operations; scoped access policies; immutable encrypted versions; metadata-only listing; historical retrieval; rollback-as-new-version; soft deletion; tenant-scoped SQL; and fail-closed audited value reads. See the [secrets API contract](docs/architecture/secrets-api.md). OpenAPI/CLI/SDK work is Phase 4, the dashboard is Phase 5, and rotation and dynamic credentials are Phase 6. Retention enforcement and purge workflows remain later work. The current Phase 3 changes have not yet been tested by the developer.
+The API supports organization, project, environment and secret lifecycle operations; scoped access policies; immutable encrypted versions; metadata-only listing; historical retrieval; rollback-as-new-version; soft deletion; tenant-scoped SQL; and fail-closed audited value reads. The developer reported passing unit/integration tests, lint, build and Compose validation. See the [secrets API contract](docs/architecture/secrets-api.md). The dashboard is Phase 5, and rotation and dynamic credentials are Phase 6. Retention enforcement and purge workflows remain later work.
+
+## Phase 4 status: implementation complete; manual verification pending
+
+Phase 4 adds the served OpenAPI 3.1 contract, expiring personal API token lifecycle, bearer authentication for public API routes, a Go SDK and a Go CLI. Tokens are bound to a signed-in OIDC principal and inherit that identity's policies. See the [API, SDK and CLI developer guide](docs/api/developer-guide.md) and [ADR-0009](docs/decisions/0009-personal-api-tokens.md). The CLI is built to `bin/rivergate` by `make build`. The developer will run Phase 4 verification manually before the next phase.
 
 For local OIDC setup, configure `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET_FILE`, and `OIDC_REDIRECT_URL`. Apply migrations, start the stack, then explicitly issue the initial administrator credential with `make bootstrap-admin`. It writes to `.dev/secrets/bootstrap_admin_token`; the credential is never printed. Sign in through `/auth/oidc/login`, then submit that value once to `POST /auth/bootstrap/claim` with the session CSRF token. See [human authentication and local bootstrap](docs/decisions/0008-human-authentication.md) and [development instructions](docs/operations/development.md).
 

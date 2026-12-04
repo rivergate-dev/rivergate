@@ -1,6 +1,6 @@
 # Rivergate architecture overview
 
-**Status:** Phase 0 decisions accepted. Phase 1 and Phase 2 are implemented; developer verification passed. Phase 3 core secrets-management implementation is complete and awaiting developer verification. Independent security review and OIDC/bootstrap operational smoke remain gates before broader rollout.
+**Status:** Phases 1–3 implementation and developer-reported verification are complete. Phase 4 API, SDK and CLI implementation is underway; manual verification remains pending. Independent security review and OIDC/bootstrap operational smoke remain gates before broader rollout.
 
 ## Product shape
 
@@ -36,7 +36,7 @@ The KMS/HSM provider may be remote and is a separate trust boundary. The initial
 
 | Component | Owns | Must not own |
 |---|---|---|
-| `identity` | human OIDC, one-time bootstrap, sessions, organization memberships and identity storage | secret decryption; machine identities are deferred |
+| `identity` | human OIDC, one-time bootstrap, sessions, principal-bound API tokens, memberships and identity storage | secret decryption; independent machine identities are deferred |
 | `authorization` | policy evaluation and resource/action decisions | UI-only enforcement |
 | `organization`, `projects`, `environments` | tenant hierarchy and lifecycle | cryptographic implementation |
 | `secrets`, `versioning` | secret metadata, immutable versions, retrieval and rollback orchestration | root key material |
@@ -112,8 +112,8 @@ Start the Go modules and independent build targets in Phase 1. The operator can 
 | 0 Architecture | this design, ADRs, data and trust boundaries, unresolved decisions | security/key custody and tenant boundary approvals recorded |
 | 1 Foundation | **Complete:** repo, config, PG/Redis clients, migrations, API/worker shells, CI, Compose, health, dashboard and tests | developer-reported PostgreSQL/Redis integration passed; all Compose services reported healthy |
 | 2 Security foundation | **Implementation and developer verification complete:** audit, envelope encryption/key hierarchy, local root provider, OIDC human authentication, one-time bootstrap, hashed sessions, CSRF, tenant membership and default-deny authorization | user-reported unit/integration tests, lint, build and Compose validation passed; independent security review and bootstrap/OIDC smoke remain rollout gates |
-| 3 Core secrets | **Implementation complete; verification pending:** organization/project/environment lifecycle, secrets, versions, retrieval, rollback, metadata and inherited scoped access policies | API contract and transaction/audit invariants documented; developer verification is pending |
-| 4 Delivery clients | OpenAPI, CLI, SDK, token lifecycle | clients use public API and documented auth |
+| 3 Core secrets | **Complete:** organization/project/environment lifecycle, secrets, versions, retrieval, rollback, metadata and inherited scoped access policies | user-reported unit/integration tests, lint, build and Compose validation passed |
+| 4 Delivery clients | **Implementation underway:** OpenAPI, CLI, Go SDK, personal token lifecycle and developer docs | manual API, token lifecycle, SDK, CLI and build verification pending |
 | 5 Dashboard | one unified management UI | complete workflows and permission/accessibility review |
 | 6 Rotation and dynamic credentials | durable worker flows and provider interfaces | retry, crash, duplicate, expiry and recovery scenarios validated |
 | 7 Operator | CRDs, workload identity, reconcile and sync | envtest/Kind and upgrade/failure tests |
@@ -122,6 +122,6 @@ Start the Go modules and independent build targets in Phase 1. The operator can 
 
 ## Open decisions
 
-See [decision register](../decisions/README.md). The product owner selected local root-key custody initially, organization-level KEKs, project-level encryption keys, unique DEKs per secret version, and hash-chained audit records with separately signed checkpoints. ADR-0006 requires fail-closed secret reads and explicitly defers break-glass to a future separately designed and authorized capability. Audit retention, external checkpoint export, production database role separation, and customer RPO/RTO remain open. Phase 1 and Phase 2 implementation are complete; the Phase 3 core implementation is awaiting developer verification. Independent security review and OIDC/bootstrap smoke remain broader rollout gates.
+See [decision register](../decisions/README.md). The product owner selected local root-key custody initially, organization-level KEKs, project-level encryption keys, unique DEKs per secret version, and hash-chained audit records with separately signed checkpoints. ADR-0006 requires fail-closed secret reads and explicitly defers break-glass to a future separately designed and authorized capability. ADR-0009 defines principal-bound, short-lived personal API tokens for Phase 4; independent machine identities remain future work. Audit retention, external checkpoint export, production database role separation, and customer RPO/RTO remain open. Phases 1–3 are complete based on developer-reported verification; Phase 4 manual verification remains pending. Independent security review and OIDC/bootstrap smoke remain broader rollout gates.
 
-The Phase 2 scope, explicit limits and exit evidence are summarized in the [security foundation closeout](phase-2-security-foundation.md). The Phase 3 routes and access policy model are described in the [secrets API contract](secrets-api.md).
+The Phase 2 scope, explicit limits and exit evidence are summarized in the [security foundation closeout](phase-2-security-foundation.md). The Phase 3 routes and access policy model are described in the [secrets API contract](secrets-api.md); the Phase 4 [API, SDK and CLI guide](../api/developer-guide.md) documents developer access.

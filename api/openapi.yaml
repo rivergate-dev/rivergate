@@ -1,0 +1,590 @@
+openapi: 3.1.0
+info:
+  title: Rivergate API
+  version: 1.0.0
+  description: >-
+    Public REST contract for Rivergate. The API is versioned under /api/v1.
+    Secret values are returned only by explicit value routes and secret reads
+    fail closed unless the corresponding durable audit event commits.
+servers:
+  - url: http://127.0.0.1:8080
+    description: Local development
+  - url: https://rivergate.example.com
+    description: Replace with the deployed Rivergate origin
+tags:
+  - name: Authentication
+  - name: Organizations
+  - name: Projects
+  - name: Environments
+  - name: Secrets
+security:
+  - BearerToken: []
+  - BrowserSession: []
+paths:
+  /health/live:
+    get:
+      operationId: healthLiveness
+      security: []
+      summary: Check whether the API process is alive
+      responses:
+        '200': { description: Process is alive }
+  /health/ready:
+    get:
+      operationId: healthReadiness
+      security: []
+      summary: Check whether PostgreSQL and Redis are ready
+      responses:
+        '200': { description: Required dependencies are ready }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /openapi.yaml:
+    get:
+      operationId: getOpenAPISpecification
+      security: []
+      summary: Download this OpenAPI document
+      responses:
+        '200': { description: OpenAPI YAML }
+  /auth/oidc/login:
+    get:
+      tags: [Authentication]
+      operationId: startOIDCLogin
+      security: []
+      summary: Start browser OIDC sign-in
+      responses:
+        '302': { description: Redirect to configured OIDC provider }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /auth/oidc/callback:
+    get:
+      tags: [Authentication]
+      operationId: completeOIDCLogin
+      security: []
+      summary: OIDC provider callback
+      responses:
+        '303': { description: Browser session established; redirect to dashboard }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/session:
+    get:
+      tags: [Authentication]
+      operationId: getBrowserSession
+      security:
+        - BrowserSession: []
+      summary: Get the current browser identity
+      responses:
+        '200':
+          description: Active session identity
+          content:
+            application/json:
+              schema: { type: object, properties: { principal_id: { type: string }, email: { type: string }, name: { type: string }, expires_at: { type: string, format: date-time } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/logout:
+    post:
+      tags: [Authentication]
+      operationId: logoutBrowserSession
+      security:
+        - BrowserSession: []
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      responses:
+        '204': { description: Session revoked }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /auth/bootstrap/claim:
+    post:
+      tags: [Authentication]
+      operationId: claimInitialAdministrator
+      security:
+        - BrowserSession: []
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties: { token: { type: string, minLength: 32, writeOnly: true } }
+      responses:
+        '200': { description: Initial administrator role claimed }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /auth/tokens:
+    get:
+      tags: [Authentication]
+      operationId: listAPITokens
+      security:
+        - BrowserSession: []
+      summary: List the current user's token metadata
+      responses:
+        '200':
+          description: Token metadata; token values are never listed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/APIToken' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Authentication]
+      operationId: createAPIToken
+      security:
+        - BrowserSession: []
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      summary: Create a personal API token; its value is returned once
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, expires_in_days]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 80 }
+                expires_in_days: { type: integer, minimum: 1, maximum: 90 }
+      responses:
+        '201':
+          description: Token issued after its audit record commits
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, item]
+                properties:
+                  token: { type: string, description: Raw bearer token; shown only in this response. }
+                  item: { $ref: '#/components/schemas/APIToken' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /auth/tokens/{token}:
+    delete:
+      tags: [Authentication]
+      operationId: revokeAPIToken
+      security:
+        - BrowserSession: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+          description: Token identifier, not the token value
+        - $ref: '#/components/parameters/CSRFToken'
+      responses:
+        '204': { description: Token revoked }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/organizations:
+    get:
+      tags: [Organizations]
+      operationId: listOrganizations
+      responses:
+        '200': { $ref: '#/components/responses/Items' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Organizations]
+      operationId: createOrganization
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody: { $ref: '#/components/requestBodies/OrganizationInput' }
+      responses:
+        '201': { $ref: '#/components/responses/Created' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/organizations/{organization}:
+    parameters: [{ $ref: '#/components/parameters/Organization' }]
+    get:
+      tags: [Organizations]
+      operationId: getOrganization
+      responses:
+        '200': { $ref: '#/components/responses/Resource' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Organizations]
+      operationId: updateOrganization
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody: { $ref: '#/components/requestBodies/OrganizationUpdate' }
+      responses:
+        '200': { $ref: '#/components/responses/Resource' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/organizations/{organization}/members:
+    parameters: [{ $ref: '#/components/parameters/Organization' }]
+    get:
+      tags: [Organizations]
+      operationId: listMembers
+      responses:
+        '200': { $ref: '#/components/responses/Items' }
+    post:
+      tags: [Organizations]
+      operationId: grantMember
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody: { $ref: '#/components/requestBodies/JSON' }
+      responses:
+        '204': { description: Membership granted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/organizations/{organization}/members/{principal}:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Principal' }
+    delete:
+      tags: [Organizations]
+      operationId: revokeMember
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      responses:
+        '204': { description: Membership suspended }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/organizations/{organization}/policies:
+    parameters: [{ $ref: '#/components/parameters/Organization' }]
+    get:
+      tags: [Organizations]
+      operationId: listPolicyBindings
+      parameters:
+        - { name: scope_type, in: query, schema: { type: string } }
+        - { name: scope_id, in: query, schema: { type: string } }
+      responses:
+        '200': { $ref: '#/components/responses/Items' }
+    post:
+      tags: [Organizations]
+      operationId: grantPolicyBinding
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody: { $ref: '#/components/requestBodies/JSON' }
+      responses:
+        '201': { $ref: '#/components/responses/Created' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/organizations/{organization}/policies/{binding}:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - name: binding
+        in: path
+        required: true
+        schema: { type: string }
+    delete:
+      tags: [Organizations]
+      operationId: revokePolicyBinding
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      responses:
+        '204': { description: Policy binding revoked }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/organizations/{organization}/projects:
+    parameters: [{ $ref: '#/components/parameters/Organization' }]
+    get:
+      tags: [Projects]
+      operationId: listProjects
+      responses:
+        '200': { $ref: '#/components/responses/Items' }
+    post:
+      tags: [Projects]
+      operationId: createProject
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody: { $ref: '#/components/requestBodies/JSON' }
+      responses:
+        '201': { $ref: '#/components/responses/Created' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/organizations/{organization}/projects/{project}:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+    get:
+      tags: [Projects]
+      operationId: getProject
+      responses:
+        '200': { $ref: '#/components/responses/Resource' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Projects]
+      operationId: updateProject
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody: { $ref: '#/components/requestBodies/JSON' }
+      responses:
+        '200': { $ref: '#/components/responses/Resource' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Projects]
+      operationId: deleteProject
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      responses:
+        '204': { description: Project soft-deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/organizations/{organization}/projects/{project}/environments:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+    get:
+      tags: [Environments]
+      operationId: listEnvironments
+      responses:
+        '200': { $ref: '#/components/responses/Items' }
+    post:
+      tags: [Environments]
+      operationId: createEnvironment
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody: { $ref: '#/components/requestBodies/JSON' }
+      responses:
+        '201': { $ref: '#/components/responses/Created' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/organizations/{organization}/projects/{project}/environments/{environment}:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - { $ref: '#/components/parameters/Environment' }
+    get:
+      tags: [Environments]
+      operationId: getEnvironment
+      responses:
+        '200': { $ref: '#/components/responses/Resource' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Environments]
+      operationId: updateEnvironment
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody: { $ref: '#/components/requestBodies/JSON' }
+      responses:
+        '200': { $ref: '#/components/responses/Resource' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Environments]
+      operationId: deleteEnvironment
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      responses:
+        '204': { description: Environment soft-deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/organizations/{organization}/projects/{project}/environments/{environment}/secrets:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - { $ref: '#/components/parameters/Environment' }
+    get:
+      tags: [Secrets]
+      operationId: listSecrets
+      parameters:
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        '200': { $ref: '#/components/responses/Items' }
+    post:
+      tags: [Secrets]
+      operationId: createSecret
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody: { $ref: '#/components/requestBodies/SecretInput' }
+      responses:
+        '201': { $ref: '#/components/responses/Created' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/organizations/{organization}/projects/{project}/environments/{environment}/secrets/{secret}:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - { $ref: '#/components/parameters/Environment' }
+      - { $ref: '#/components/parameters/Secret' }
+    get:
+      tags: [Secrets]
+      operationId: getSecretMetadata
+      responses:
+        '200': { $ref: '#/components/responses/Resource' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Secrets]
+      operationId: updateSecret
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody: { $ref: '#/components/requestBodies/SecretInput' }
+      responses:
+        '200': { $ref: '#/components/responses/Resource' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Secrets]
+      operationId: deleteSecret
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      responses:
+        '204': { description: Secret soft-deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/organizations/{organization}/projects/{project}/environments/{environment}/secrets/{secret}/versions:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - { $ref: '#/components/parameters/Environment' }
+      - { $ref: '#/components/parameters/Secret' }
+    get:
+      tags: [Secrets]
+      operationId: listSecretVersions
+      parameters:
+        - { name: before, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        '200': { $ref: '#/components/responses/Items' }
+  /api/v1/organizations/{organization}/projects/{project}/environments/{environment}/secrets/{secret}/versions/{version}:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - { $ref: '#/components/parameters/Environment' }
+      - { $ref: '#/components/parameters/Secret' }
+      - name: version
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1 }
+    get:
+      tags: [Secrets]
+      operationId: readSecretVersion
+      responses:
+        '200':
+          description: Secret value after the durable read audit commits
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretValue' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/environments/{environment}/secrets/{secret}/value:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - { $ref: '#/components/parameters/Environment' }
+      - { $ref: '#/components/parameters/Secret' }
+    get:
+      tags: [Secrets]
+      operationId: readCurrentSecretValue
+      responses:
+        '200':
+          description: Current secret value after the durable read audit commits
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretValue' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/environments/{environment}/secrets/{secret}/rollback:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - { $ref: '#/components/parameters/Environment' }
+      - { $ref: '#/components/parameters/Secret' }
+    post:
+      tags: [Secrets]
+      operationId: rollbackSecret
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [version], properties: { version: { type: integer, minimum: 1 } } }
+      responses:
+        '201': { $ref: '#/components/responses/Created' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+components:
+  securitySchemes:
+    BearerToken:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: Personal API token; Rivergate stores only its SHA-256 verifier.
+    BrowserSession:
+      type: apiKey
+      in: cookie
+      name: rivergate_session
+      description: OIDC browser session. Cookie-authenticated mutations also require X-CSRF-Token.
+  parameters:
+    CSRFToken:
+      name: X-CSRF-Token
+      in: header
+      required: false
+      schema: { type: string }
+      description: Required for cookie-authenticated mutations; not used with bearer tokens.
+    Organization: { name: organization, in: path, required: true, schema: { type: string } }
+    Project: { name: project, in: path, required: true, schema: { type: string } }
+    Environment: { name: environment, in: path, required: true, schema: { type: string } }
+    Secret: { name: secret, in: path, required: true, schema: { type: string } }
+    Principal: { name: principal, in: path, required: true, schema: { type: string } }
+  requestBodies:
+    JSON:
+      required: true
+      content:
+        application/json:
+          schema: { type: object, additionalProperties: true }
+    OrganizationInput:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [slug, display_name]
+            properties: { slug: { type: string }, display_name: { type: string } }
+    OrganizationUpdate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [display_name]
+            properties: { display_name: { type: string } }
+    SecretInput:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [name, type, value]
+            properties:
+              name: { type: string }
+              type: { type: string, enum: [generic, database, api_key, password, certificate, json] }
+              value: { type: string, writeOnly: true, maxLength: 1048576 }
+              description: { type: string }
+              tags: { type: array, items: { type: string } }
+              expires_at: { type: [string, 'null'], format: date-time }
+  schemas:
+    APIToken:
+      type: object
+      required: [id, name, created_at, expires_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        revoked_at: { type: string, format: date-time }
+    SecretValue:
+      type: object
+      required: [value]
+      properties:
+        value: { type: string, description: Sensitive plaintext; returned only after authorization and durable audit commit. }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            request_id: { type: string }
+  responses:
+    Items:
+      description: Collection result
+      content:
+        application/json:
+          schema: { type: object, properties: { items: { type: array, items: { type: object, additionalProperties: true } }, next_cursor: { type: string } } }
+    Resource:
+      description: Resource metadata
+      content:
+        application/json:
+          schema: { type: object, additionalProperties: true }
+    Created:
+      description: Resource created
+      content:
+        application/json:
+          schema: { type: object, additionalProperties: true }
+    Unauthorized:
+      description: Missing, expired, revoked, or invalid credentials
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: Authentication succeeded but the operation is not authorized
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: Resource conflicts with current state
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unavailable:
+      description: Dependency unavailable or durable operation could not commit
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }

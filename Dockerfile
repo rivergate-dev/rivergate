@@ -6,9 +6,12 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
+COPY api ./api
+COPY sdk ./sdk
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/rivergate-server ./cmd/server \
  && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/rivergate-worker ./cmd/worker \
- && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/rivergate-migrate ./cmd/migrate
+ && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/rivergate-migrate ./cmd/migrate \
+ && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/rivergate ./cmd/rivergate
 
 FROM alpine:3.24
 RUN apk add --no-cache ca-certificates wget \

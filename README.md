@@ -6,13 +6,14 @@ Rivergate is an open-source secrets management platform. ANUBIS is its secrets a
 
 - `cmd/server`, `cmd/worker`, `cmd/migrate`, `cmd/root-keygen`, `cmd/audit-keygen`, `cmd/bootstrap-admin`, `cmd/recovery-admin`, `cmd/rivergate`: Go processes, key and identity provisioning commands, operator recovery CLI and public API CLI.
 - `api/openapi.yaml`, `sdk/go/rivergate`: canonical OpenAPI contract and Go SDK.
-- `internal/`: configuration, platform adapters, identity, authorization, cryptography, key management and secret API modules.
+- `internal/`: configuration, platform adapters, identity, authorization, cryptography, key management, secret APIs and the THOTH observability foundation.
 - `internal/platform/migrations/sql`: ordered, embedded PostgreSQL migrations.
 - `dashboard/`: React, TypeScript, Vite, Tailwind CSS, TanStack Query and routing foundation.
 - `docs/architecture`, `docs/decisions`: system design and accepted ADRs.
 - `docs/product-roadmap.md`: ANUBIS/THOTH scope, phase status and roadmap boundaries.
 - `docs/operations`: local development and operational guidance.
-- `deployments`: Docker Compose development stack; Helm packaging is a later milestone.
+- `docs/operations/phase-8-observability.md`: THOTH metrics, OTLP and live health verification.
+- `deployments`: Docker Compose development stack. The Kubernetes Operator Helm chart is under `operator/helm/rivergate-operator`.
 
 ## Local development
 

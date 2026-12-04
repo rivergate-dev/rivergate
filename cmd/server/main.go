@@ -17,6 +17,7 @@ import (
 	"github.com/rivergate-dev/rivergate/internal/keymanagement"
 	"github.com/rivergate-dev/rivergate/internal/keyprovider"
 	"github.com/rivergate-dev/rivergate/internal/platform/logging"
+	"github.com/rivergate-dev/rivergate/internal/platform/observability"
 	"github.com/rivergate-dev/rivergate/internal/platform/postgres"
 	"github.com/rivergate-dev/rivergate/internal/platform/redispool"
 	"github.com/rivergate-dev/rivergate/internal/secrets"
@@ -52,6 +53,17 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	telemetry, err := observability.New(ctx, "rivergate-api", logger)
+	if err != nil {
+		return errors.New("configure API telemetry")
+	}
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout.Std())
+		defer cancel()
+		if err := telemetry.Shutdown(shutdownCtx); err != nil {
+			logger.Error("flush API telemetry before shutdown")
+		}
+	}()
 
 	db, err := postgres.NewPool(ctx, cfg.Database)
 	if err != nil {
@@ -103,26 +115,50 @@ func run() error {
 
 	httpServer := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           server.NewHandler(logger, db, cache, auth, secretAPI),
+		Handler:           server.NewHandler(logger, db, cache, auth, secretAPI, telemetry, cfg.WorkerHealthURL),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout.Std(),
 		ReadTimeout:       cfg.ReadTimeout.Std(),
 		WriteTimeout:      cfg.WriteTimeout.Std(),
 		IdleTimeout:       cfg.IdleTimeout.Std(),
+	}
+	var metricsServer *http.Server
+	if cfg.MetricsAddr != "" {
+		metricsServer = telemetry.MetricsServer(cfg.MetricsAddr)
+	} else {
+		telemetry.SetMetricsEnabled(false)
 	}
 	serveErr := make(chan error, 1)
 	go func() {
 		logger.Info("API server starting", "address", cfg.HTTPAddr, "environment", cfg.Environment)
 		serveErr <- httpServer.ListenAndServe()
 	}()
+	if metricsServer != nil {
+		go func() {
+			if err := metricsServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				telemetry.SetMetricsEnabled(false)
+				logger.Error("API metrics endpoint stopped")
+			}
+		}()
+	}
 	select {
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout.Std())
 		defer cancel()
+		if metricsServer != nil {
+			if err := metricsServer.Shutdown(shutdownCtx); err != nil {
+				logger.Error("API metrics endpoint shutdown failed")
+			}
+		}
 		if err := httpServer.Shutdown(shutdownCtx); err != nil {
 			return err
 		}
 		return nil
 	case err := <-serveErr:
+		if metricsServer != nil {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout.Std())
+			defer cancel()
+			_ = metricsServer.Shutdown(shutdownCtx)
+		}
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}

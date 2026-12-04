@@ -42,7 +42,7 @@ Recommended internal package responsibilities:
 - `keymanagement` and `keyprovider`: key metadata/hierarchy service, project/org/root rewrap jobs, organization KEK access for provider-config wrapping, deployment root pinning, and local root-key provider. External KMS/HSM adapters remain future work.
 - `dynamiccredentials`: provider interface and PostgreSQL adapter, encrypted target configuration, durable issue/renew/revoke/expiry state and worker recovery. Additional provider integrations remain future work; static-secret replacement schedules are managed by `internal/secrets`.
 - `audit`: append-only event API and integrity verification.
-- `platform`: validated config, SQL pool, Redis pool, migrations, HTTP middleware and health checks. OpenTelemetry instrumentation is future work.
+- `platform`: validated config, SQL pool, Redis pool, migrations, HTTP middleware, health checks, bounded Prometheus metrics and optional OpenTelemetry exporters.
 
 ## API contract
 

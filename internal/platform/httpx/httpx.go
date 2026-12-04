@@ -85,13 +85,19 @@ type Dependency interface {
 }
 
 type HealthHandler struct {
-	Database Dependency
-	Redis    Dependency
+	Database  Dependency
+	Redis     Dependency
+	Telemetry interface{ SetDependency(string, bool) }
 }
 
 func (h HealthHandler) Router(logger *slog.Logger) http.Handler {
 	r := chi.NewRouter()
 	r.Use(RequestID)
+	if middleware, ok := h.Telemetry.(interface {
+		Middleware(http.Handler) http.Handler
+	}); ok {
+		r.Use(middleware.Middleware)
+	}
 	r.Use(Recoverer(logger))
 	h.Register(r)
 	r.NotFound(func(w http.ResponseWriter, req *http.Request) {
@@ -116,14 +122,20 @@ func (h HealthHandler) ready(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
 	if h.Database == nil || h.Redis == nil {
+		if h.Telemetry != nil {
+			h.Telemetry.SetDependency("postgres", false)
+			h.Telemetry.SetDependency("redis", false)
+		}
 		WriteError(w, r, http.StatusServiceUnavailable, "not_ready", "required dependencies are unavailable")
 		return
 	}
-	if err := h.Database.Ping(ctx); err != nil {
-		WriteError(w, r, http.StatusServiceUnavailable, "not_ready", "required dependencies are unavailable")
-		return
+	databaseErr := h.Database.Ping(ctx)
+	redisErr := h.Redis.Ping(ctx)
+	if h.Telemetry != nil {
+		h.Telemetry.SetDependency("postgres", databaseErr == nil)
+		h.Telemetry.SetDependency("redis", redisErr == nil)
 	}
-	if err := h.Redis.Ping(ctx); err != nil {
+	if databaseErr != nil || redisErr != nil {
 		WriteError(w, r, http.StatusServiceUnavailable, "not_ready", "required dependencies are unavailable")
 		return
 	}

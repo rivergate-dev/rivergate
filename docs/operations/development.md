@@ -42,12 +42,14 @@ DATABASE_PASSWORD_FILE="$PWD/.dev/secrets/database_password" \
 DATABASE_SSLMODE=disable \
 REDIS_ADDR=127.0.0.1:6379 \
 REDIS_PASSWORD_FILE="$PWD/.dev/secrets/redis_password" \
-go test -tags=integration ./internal/platform/integration/...
+go test -count=1 -p 1 -tags=integration ./internal/platform/integration/... ./internal/identity/...
 ```
 
-The integration target checks PostgreSQL and Redis connectivity, audit append/hash-chain verification, append-only triggers, signed checkpoint creation, organization/project key wrapping and unwrap, and project-key DEK rewrap. The updated integration suite now includes organization key rotation; the new root rotation, scheduled static-secret workflow, worker restart recovery, external checkpoint export, WORM retention, and production database privilege separation still need explicit verification.
+The integration target checks PostgreSQL and Redis connectivity, audit append/hash-chain verification, append-only triggers, signed checkpoint creation, organization/project key wrapping and unwrap, project-key DEK rewrap, and workload identity storage. The updated integration suite now includes organization key rotation; root rotation, scheduled static-secret workflow, worker restart recovery, external checkpoint export, WORM retention, and production database privilege separation still need explicit verification.
 
 Phase 2 identity integration coverage exercises synthetic OIDC identity/session persistence, organization ownership, role assignment, default-deny secret-value decisions, and audit-chain verification. It does not contact an identity provider. The legacy bootstrap-claim behavior has been retired; the replacement local bootstrap and Keycloak flow need dedicated tests and a disposable operational smoke before sign-off.
+
+Phase 8's first increment exports low-cardinality API/worker HTTP metrics at the private `METRICS_ADDR` listener (default `127.0.0.1:9464`). The API and worker Compose containers bind this to their internal network only. Set `OTEL_EXPORTER_OTLP_ENDPOINT` to an OTLP/HTTP collector endpoint to enable sampled traces and metric export; without it, Prometheus scraping still works. The system-admin-only THOTH view reports current API, worker, PostgreSQL and Redis health plus process-lifetime API request measurements. See the [Phase 8 observability guide](phase-8-observability.md).
 
 ## Configuration
 

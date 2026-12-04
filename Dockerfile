@@ -20,5 +20,5 @@ RUN apk add --no-cache ca-certificates wget \
 WORKDIR /app
 COPY --from=build --chown=10001:10001 /out/ /app/
 USER 10001:10001
-EXPOSE 8080 8081
+EXPOSE 8080 8081 9464 9465
 CMD ["/app/rivergate-server"]

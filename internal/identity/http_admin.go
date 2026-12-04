@@ -143,3 +143,14 @@ func (h *AuthHandler) requireSystemAdmin(w http.ResponseWriter, r *http.Request,
 	}
 	return session, true
 }
+
+// SystemAdminOnly protects operational views that can reveal service-level
+// telemetry. It intentionally requires a human system administrator session.
+func (h *AuthHandler) SystemAdminOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := h.requireSystemAdmin(w, r, false); !ok {
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}

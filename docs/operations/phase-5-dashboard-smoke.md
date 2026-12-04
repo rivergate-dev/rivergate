@@ -29,7 +29,7 @@ If this is a fresh disposable database, create the initial administrator with `m
 ## Browser workflow checklist
 
 1. Sign in with the local bootstrap account. Confirm the first login requires a password change. The change revokes the setup session, so sign in again with the new password and confirm the dashboard opens.
-2. Confirm the overview reports live readiness and organization data. THOTH should say health-only; it must not show made-up metrics.
+2. Confirm the overview reports live readiness and organization data. As a system administrator, open THOTH and confirm its process-lifetime request values and component health come from live measurements; a fresh process may show zero requests.
 3. As a system administrator, create an organization. Rename it and confirm the selected organization and listing update.
 4. Under ANUBIS, create a project and an environment. Rename each. In the disposable tenant, soft-delete a project and environment and confirm their descendants are no longer reachable through active-resource API routes.
 5. Create a disposable secret with metadata and a test value. Confirm list/detail/version pages show metadata only. Use **Reveal current value** to request it explicitly, then hide it and confirm it clears after 30 seconds or when switching secrets.

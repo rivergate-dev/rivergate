@@ -18,6 +18,7 @@ tags:
   - name: Environments
   - name: Secrets
   - name: Dynamic Credentials
+  - name: Observability
 security:
   - BearerToken: []
   - BrowserSession: []
@@ -37,6 +38,22 @@ paths:
       responses:
         '200': { description: Required dependencies are ready }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/system/observability:
+    get:
+      tags: [Observability]
+      operationId: getSystemObservabilityOverview
+      security:
+        - BrowserSession: []
+      summary: Read live THOTH health and API process measurements
+      description: Restricted to Rivergate system administrators. Values are current/process-lifetime only and contain no secret or tenant identifiers.
+      responses:
+        '200':
+          description: Live API, worker, PostgreSQL and Redis health plus API request counters
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObservabilityOverview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /openapi.yaml:
     get:
       operationId: getOpenAPISpecification
@@ -1134,6 +1151,36 @@ components:
             properties:
               duration_seconds: { type: integer, minimum: 0, maximum: 86400, default: 3600, description: Zero or omission uses the one-hour default; minimum nonzero duration is 60 seconds. }
   schemas:
+    ObservabilityOverview:
+      type: object
+      required: [sampled_at, api, components, active_alerts]
+      properties:
+        sampled_at: { type: string, format: date-time }
+        api: { $ref: '#/components/schemas/ProcessTelemetry' }
+        components:
+          type: array
+          items: { $ref: '#/components/schemas/ComponentStatus' }
+        active_alerts:
+          type: array
+          items: { type: string }
+    ProcessTelemetry:
+      type: object
+      required: [service, started_at, uptime_seconds, requests_since_start, server_errors_since_start, average_request_seconds, otlp_export_configured, prometheus_scrape_configured]
+      properties:
+        service: { type: string, const: rivergate-api }
+        started_at: { type: string, format: date-time }
+        uptime_seconds: { type: number, minimum: 0 }
+        requests_since_start: { type: integer, minimum: 0 }
+        server_errors_since_start: { type: integer, minimum: 0 }
+        average_request_seconds: { type: number, minimum: 0 }
+        otlp_export_configured: { type: boolean }
+        prometheus_scrape_configured: { type: boolean }
+    ComponentStatus:
+      type: object
+      required: [name, status]
+      properties:
+        name: { type: string, enum: [api, worker, postgres, redis] }
+        status: { type: string, enum: [ready, unavailable, not_configured] }
     DynamicCredentialProvider:
       type: object
       required: [id, organization_id, project_id, type, host, port, database, status, created_at, updated_at]

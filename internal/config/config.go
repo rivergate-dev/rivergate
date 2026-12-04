@@ -25,6 +25,9 @@ type Config struct {
 	HTTPAddr                        string   `json:"http_addr"`
 	DashboardURL                    string   `json:"dashboard_url"`
 	WorkerHealthAddr                string   `json:"worker_health_addr"`
+	MetricsAddr                     string   `json:"metrics_addr"`
+	WorkerMetricsAddr               string   `json:"worker_metrics_addr"`
+	WorkerHealthURL                 string   `json:"worker_health_url"`
 	LogLevel                        string   `json:"log_level"`
 	LogFormat                       string   `json:"log_format"`
 	RootKeyDir                      string   `json:"root_key_dir"`
@@ -106,6 +109,8 @@ func Load() (Config, error) {
 		HTTPAddr:                ":8080",
 		DashboardURL:            "http://127.0.0.1:5173",
 		WorkerHealthAddr:        ":8081",
+		MetricsAddr:             "127.0.0.1:9464",
+		WorkerMetricsAddr:       "127.0.0.1:9465",
 		LogLevel:                "info",
 		LogFormat:               "json",
 		AuditCheckpointInterval: Duration(5 * time.Minute),
@@ -180,6 +185,9 @@ func applyEnvironment(cfg *Config) error {
 	setString("HTTP_ADDR", &cfg.HTTPAddr)
 	setString("DASHBOARD_URL", &cfg.DashboardURL)
 	setString("WORKER_HEALTH_ADDR", &cfg.WorkerHealthAddr)
+	setString("METRICS_ADDR", &cfg.MetricsAddr)
+	setString("WORKER_METRICS_ADDR", &cfg.WorkerMetricsAddr)
+	setString("WORKER_HEALTH_URL", &cfg.WorkerHealthURL)
 	setString("LOG_LEVEL", &cfg.LogLevel)
 	setString("LOG_FORMAT", &cfg.LogFormat)
 	setString("ROOT_KEY_DIR", &cfg.RootKeyDir)
@@ -344,6 +352,16 @@ func validate(cfg Config) error {
 			return errors.New("WORKER_HEALTH_ADDR must be a host:port address")
 		}
 	}
+	for name, address := range map[string]string{"METRICS_ADDR": cfg.MetricsAddr, "WORKER_METRICS_ADDR": cfg.WorkerMetricsAddr} {
+		if address != "" {
+			if _, _, err := net.SplitHostPort(address); err != nil {
+				return fmt.Errorf("%s must be a host:port address or empty to disable metrics scraping", name)
+			}
+		}
+	}
+	if err := validateWorkerHealthURL(cfg); err != nil {
+		return err
+	}
 	if cfg.Database.Host == "" || cfg.Database.Name == "" || cfg.Database.User == "" {
 		return errors.New("DATABASE_HOST, DATABASE_NAME, and DATABASE_USER are required")
 	}
@@ -406,6 +424,21 @@ func validateDashboardURL(cfg Config) error {
 	if err != nil || dashboard.Host == "" || dashboard.User != nil || dashboard.RawQuery != "" || dashboard.Fragment != "" ||
 		(dashboard.Path != "" && dashboard.Path != "/") || !allowedOIDCScheme(dashboard, cfg.Environment) {
 		return errors.New("DASHBOARD_URL must be an absolute HTTP(S) origin; HTTP is limited to loopback in development")
+	}
+	return nil
+}
+
+func validateWorkerHealthURL(cfg Config) error {
+	if cfg.WorkerHealthURL == "" {
+		return nil
+	}
+	u, err := url.Parse(cfg.WorkerHealthURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil ||
+		u.RawQuery != "" || u.Fragment != "" || u.Path != "/health/ready" {
+		return errors.New("WORKER_HEALTH_URL must be an absolute health endpoint without credentials or query parameters")
+	}
+	if cfg.Environment == "production" && u.Scheme != "https" {
+		return errors.New("production requires HTTPS for WORKER_HEALTH_URL")
 	}
 	return nil
 }

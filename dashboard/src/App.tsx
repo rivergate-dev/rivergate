@@ -4,11 +4,12 @@ import { Link } from "react-router";
 import { AccessPage } from "./pages/AccessPage";
 import { LoginPage, PasswordChangePage } from "./pages/AuthPages";
 import { PlatformAdminPage } from "./pages/PlatformAdminPage";
+import { ObservabilityPage } from "./pages/ObservabilityPage";
 import { SecurityPage } from "./pages/SecurityPage";
 import { EmptyPanel, SecretsWorkspace } from "./pages/SecretsWorkspace";
 import { APIError, formValues, getSession, orgPath, request, type Organization, type Session } from "./lib/api";
 
-type View = "overview" | "secrets" | "access" | "security" | "platform";
+type View = "overview" | "secrets" | "access" | "security" | "platform" | "thoth";
 
 function FullPageMessage({ title, detail, onRetry }: { title: string; detail: string; onRetry?: () => void }) {
   return <main className="grid min-h-screen place-items-center bg-[#080d19] px-5 text-slate-100"><section className="max-w-lg rounded-2xl border border-white/10 bg-[#0d1423] p-7"><h1 className="text-lg font-semibold text-white">{title}</h1><p className="mt-2 text-sm leading-6 text-slate-400">{detail}</p>{onRetry && <button className="mt-5 rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-200" onClick={onRetry} type="button">Retry</button>}</section></main>;
@@ -68,7 +69,10 @@ function Dashboard({ session, onSignedOut }: { session: Session; onSignedOut: ()
     { id: "secrets", label: "ANUBIS · Secrets Engine", group: "Product" },
     { id: "access", label: "Access control", group: "Product" },
     { id: "security", label: "Keys and audit", group: "Product" },
-    ...(session.system_admin ? [{ id: "platform" as const, label: "Platform administration", group: "Administration" }] : []),
+    ...(session.system_admin ? [
+      { id: "platform" as const, label: "Platform administration", group: "Administration" },
+      { id: "thoth" as const, label: "THOTH · Observability", group: "Administration" },
+    ] : []),
   ];
 
   return (
@@ -110,6 +114,7 @@ function Dashboard({ session, onSignedOut }: { session: Session; onSignedOut: ()
           {view === "access" && <AccessPage key={organization?.id ?? "none"} organization={organization} />}
           {view === "security" && <SecurityPage key={organization?.id ?? "none"} organization={organization} />}
           {view === "platform" && (session.system_admin ? <PlatformAdminPage /> : <EmptyPanel title="Platform administrator access required" detail="This area is available only to explicitly granted system administrators." />)}
+          {view === "thoth" && (session.system_admin ? <ObservabilityPage /> : <EmptyPanel title="Platform administrator access required" detail="Operational telemetry is available only to explicitly granted system administrators." />)}
         </main>
         <footer className="border-t border-white/8 px-6 py-5 text-center text-[10px] text-slate-600">RIVERGATE · ANUBIS Secrets Engine · THOTH health</footer>
       </div>
@@ -151,7 +156,7 @@ function Overview({
       <div className="grid gap-4 md:grid-cols-3">
         <StatusCard title="Rivergate API" value={readiness ? "Ready" : "Unavailable"} detail="Live readiness endpoint" healthy={readiness} />
         <StatusCard title="Organizations" value={organizationsError ? "Unavailable" : String(organizations.length)} detail="Organizations available to this identity" healthy={!organizationsError} />
-        <StatusCard title="THOTH" value="Health only" detail="Metrics, traces, and alerting are not implemented yet." healthy={false} />
+        <StatusCard title="THOTH" value="Telemetry active" detail="Live API health and request measurements are available to system administrators." healthy={readiness} />
       </div>
       {organizations.length === 0 && !organizationsError && <div className="rounded-2xl border border-white/8 bg-[#0d1423] p-5"><h3 className="font-semibold text-white">No organization access</h3><p className="mt-2 text-sm text-slate-400">An organization owner must grant your identity membership. System administrators can create a tenant below.</p></div>}
       {session.system_admin && <form className="grid gap-3 rounded-2xl border border-white/8 bg-[#0d1423] p-5 sm:grid-cols-3" onSubmit={submit}>

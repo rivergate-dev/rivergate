@@ -8,17 +8,24 @@ import (
 	"github.com/rivergate-dev/rivergate/api"
 	"github.com/rivergate-dev/rivergate/internal/identity"
 	"github.com/rivergate-dev/rivergate/internal/platform/httpx"
+	"github.com/rivergate-dev/rivergate/internal/platform/observability"
 	"github.com/rivergate-dev/rivergate/internal/secrets"
 )
 
-func NewHandler(logger *slog.Logger, database, redis httpx.Dependency, auth *identity.AuthHandler, secretAPI *secrets.Handler) http.Handler {
+func NewHandler(logger *slog.Logger, database, redis httpx.Dependency, auth *identity.AuthHandler, secretAPI *secrets.Handler, telemetry *observability.Telemetry, workerHealthURL string) http.Handler {
 	r := chi.NewRouter()
 	r.Use(httpx.RequestID)
+	if telemetry != nil {
+		r.Use(telemetry.Middleware)
+	}
 	r.Use(httpx.Recoverer(logger))
-	httpx.HealthHandler{Database: database, Redis: redis}.Register(r)
+	httpx.HealthHandler{Database: database, Redis: redis, Telemetry: telemetry}.Register(r)
 	r.Get("/openapi.yaml", api.OpenAPIHandler)
 	if auth != nil {
 		auth.Register(r)
+		if telemetry != nil {
+			r.With(auth.SystemAdminOnly).Get("/api/v1/system/observability", telemetry.OverviewHandler(database, redis, workerHealthURL))
+		}
 	}
 	if secretAPI != nil {
 		secretAPI.Register(r)

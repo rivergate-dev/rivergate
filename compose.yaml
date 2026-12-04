@@ -78,6 +78,9 @@ services:
       <<: *app-env
       HTTP_ADDR: :8080
       DASHBOARD_URL: ${DASHBOARD_URL:-http://127.0.0.1:5173}
+      METRICS_ADDR: :9464
+      WORKER_HEALTH_URL: http://worker:8081/health/ready
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       ROOT_KEY_DIR: /run/rivergate/root-keys
       REDIS_ADDR: redis:6379
       REDIS_PASSWORD_FILE: /run/secrets/redis_password
@@ -90,6 +93,8 @@ services:
       - ./.dev/secrets/root-keys:/run/rivergate/root-keys:ro
     ports:
       - "127.0.0.1:8080:8080"
+    expose:
+      - "9464"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -113,6 +118,8 @@ services:
     environment:
       <<: *app-env
       WORKER_HEALTH_ADDR: :8081
+      WORKER_METRICS_ADDR: :9464
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       ROOT_KEY_DIR: /run/rivergate/root-keys
       REDIS_ADDR: redis:6379
       REDIS_PASSWORD_FILE: /run/secrets/redis_password
@@ -137,6 +144,8 @@ services:
       timeout: 3s
       retries: 5
       start_period: 5s
+    expose:
+      - "9464"
     user: "${LOCAL_UID:-10001}:${LOCAL_GID:-10001}"
     networks: [rivergate]
     restart: unless-stopped

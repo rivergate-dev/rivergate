@@ -166,3 +166,32 @@ func TestLoadRejectsLegacyStartupOIDCConfiguration(t *testing.T) {
 		t.Fatalf("expected startup OIDC settings to be rejected, got %v", err)
 	}
 }
+
+func TestLoadRejectsInvalidObservabilityAddresses(t *testing.T) {
+	dir := t.TempDir()
+	passwordFile := filepath.Join(dir, "password")
+	if err := os.WriteFile(passwordFile, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setRequiredEnv(t, passwordFile)
+	t.Setenv("METRICS_ADDR", "invalid-address")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "METRICS_ADDR") {
+		t.Fatalf("expected invalid metrics address rejection, got %v", err)
+	}
+}
+
+func TestLoadRequiresHTTPSForProductionWorkerHealthURL(t *testing.T) {
+	dir := t.TempDir()
+	passwordFile := filepath.Join(dir, "password")
+	if err := os.WriteFile(passwordFile, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setRequiredEnv(t, passwordFile)
+	t.Setenv("RIVERGATE_ENV", "production")
+	t.Setenv("DASHBOARD_URL", "https://rivergate.example.com")
+	t.Setenv("DATABASE_SSLMODE", "verify-full")
+	t.Setenv("WORKER_HEALTH_URL", "http://worker.internal/health/ready")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "HTTPS for WORKER_HEALTH_URL") {
+		t.Fatalf("expected insecure worker health URL rejection, got %v", err)
+	}
+}

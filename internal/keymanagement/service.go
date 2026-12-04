@@ -116,6 +116,60 @@ func (s *Service) CreateOrganizationKEK(ctx context.Context, organizationID stri
 	return keyRef, nil
 }
 
+// WithOrganizationKEK exposes active organization key material only for the
+// duration of the callback and clears it when the callback returns.
+func (s *Service) WithOrganizationKEK(ctx context.Context, organizationID string, use func([]byte, Reference) error) error {
+	return s.withOrganizationKEK(ctx, organizationID, nil, use)
+}
+
+// WithOrganizationKEKVersion permits use of retained, non-revoked versions
+// while decrypting data wrapped before an organization KEK rotation.
+func (s *Service) WithOrganizationKEKVersion(ctx context.Context, organizationID string, reference Reference,
+	use func([]byte, Reference) error) error {
+	if reference.ID == "" || reference.Version == 0 {
+		return errors.New("invalid organization key reference")
+	}
+	return s.withOrganizationKEK(ctx, organizationID, &reference, use)
+}
+
+func (s *Service) withOrganizationKEK(ctx context.Context, organizationID string, requested *Reference,
+	use func([]byte, Reference) error) error {
+	if !keyIDPattern.MatchString(organizationID) || use == nil {
+		return errors.New("invalid organization key access request")
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return errors.New("begin organization key read")
+	}
+	var record KeyRecord
+	if requested == nil {
+		record, err = activeOrganizationKey(ctx, tx, organizationID)
+	} else {
+		err = tx.QueryRow(ctx, `SELECT key_id,key_version,organization_id,COALESCE(project_id,''),key_type,status,
+			parent_key_id,parent_key_version,wrapped_key FROM key_records
+			WHERE organization_id=$1 AND project_id IS NULL AND key_type='organization_kek'
+			AND key_id=$2 AND key_version=$3 AND status<>'revoked'`, organizationID, requested.ID, requested.Version).
+			Scan(&record.Reference.ID, &record.Reference.Version, &record.OrganizationID, &record.ProjectID,
+				&record.Type, &record.Status, &record.ParentKeyID, &record.ParentKeyVersion, &record.WrappedKey)
+		if err != nil {
+			err = ErrKeyUnavailable
+		}
+	}
+	if err != nil {
+		_ = tx.Rollback(ctx)
+		return ErrKeyUnavailable
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return errors.New("finish organization key metadata read")
+	}
+	material, err := s.unwrapOrganizationKey(ctx, record)
+	if err != nil {
+		return err
+	}
+	defer clear(material)
+	return use(material, record.Reference)
+}
+
 func (s *Service) CreateProjectKey(ctx context.Context, organizationID, projectID string, actor Actor) (result Reference, resultErr error) {
 	if !keyIDPattern.MatchString(organizationID) || !keyIDPattern.MatchString(projectID) || !validActor(actor) {
 		return Reference{}, errors.New("invalid project key request")

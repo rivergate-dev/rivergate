@@ -108,7 +108,7 @@ function Dashboard({ session, onSignedOut }: { session: Session; onSignedOut: ()
           {view === "overview" && <Overview session={session} organization={organization} organizations={organizations.data?.items ?? []} organizationsError={organizations.error} readiness={health.isSuccess} onCreateOrganization={createOrganization} />}
           {view === "secrets" && <SecretsWorkspace key={organization?.id ?? "none"} organization={organization} />}
           {view === "access" && <AccessPage key={organization?.id ?? "none"} organization={organization} />}
-          {view === "security" && <SecurityPage organization={organization} />}
+          {view === "security" && <SecurityPage key={organization?.id ?? "none"} organization={organization} />}
           {view === "platform" && (session.system_admin ? <PlatformAdminPage /> : <EmptyPanel title="Platform administrator access required" detail="This area is available only to explicitly granted system administrators." />)}
         </main>
         <footer className="border-t border-white/8 px-6 py-5 text-center text-[10px] text-slate-600">RIVERGATE · ANUBIS Secrets Engine · THOTH health</footer>

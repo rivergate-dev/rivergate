@@ -1,6 +1,6 @@
 # Key lifecycle, custody and recovery procedures
 
-**Status:** Phase 2 foundation implemented. The versioned local root-key directory, owner-only root files, root-key generation command, provider abstraction, wrapped organization/project key persistence, and one-time human-admin bootstrap are implemented. External KMS/HSM providers and automated rotation/rewrap workers remain future work. Developer verification and independent security review are pending.
+**Status:** Phase 2 foundation is implemented. Phase 6 project-key rotation checks were developer-reported passing on 2026-12-04; manual recovery verification remains pending. The first PostgreSQL dynamic credential provider with lease renewal/expiry is implemented; its automated checks and manual target/recovery review are pending. Root/organization key rotation, DEK compromise re-encryption, key retirement, external KMS/HSM providers and scheduled rotation policies for stored static secrets remain future work. Independent security review is still pending.
 
 ## Hierarchy and separation
 
@@ -65,18 +65,21 @@ All rotations use durable jobs with IDs/cursors only, bounded batches, leases, i
 
 ### Project encryption key rotation
 
-1. Create a new project key version under the active organization KEK.
-2. Rewrap every active per-version DEK for that project under the new project key; secret ciphertext does not change.
-3. Verify each DEK unwrap and representative GCM/AAD decrypt; audit and checkpoint completion.
-4. Activate new project key for new versions. Keep old project key until historical envelopes and backups no longer depend on it.
+The current implementation starts an audited PostgreSQL job from the project security view. It activates a fresh key under the active organization KEK, marks the prior active project key retained, then rewraps historical DEKs in batches of 100. Secret ciphertext, nonce, AAD, logical version IDs and version numbers remain unchanged. Secret writes lock the active key record through commit so an in-flight write cannot persist an envelope under a key after activation changes. The worker resumes from a durable composite cursor after restart. Each batch and its audit event commit atomically. The API exposes job identifiers and progress only.
+
+Before starting, create and verify a database backup and confirm root-key recovery access. Verify the job reaches `completed`, all historical versions still decrypt, new versions use the new active key, and the audit chain verifies. Previous project-key versions remain retained for restore points; this workflow does not retire or destroy them. See [ADR-0010](../decisions/0010-project-key-rotation-jobs.md). Automated checks were developer-reported passing; the manual recovery exercise remains open.
+
+### Dynamic PostgreSQL credential rotation and expiry
+
+The first provider creates leased PostgreSQL login roles that inherit a selected restricted base role. Renewal replaces the password, terminates existing role sessions, and resets the expiry. Revocation disables login, clears the password, removes the base-role membership, and terminates active sessions. A PostgreSQL-backed worker processes expired leases and retries provider failures. Provider and lease state contains no plaintext generated password; audit events commit with Rivergate state transitions before the API returns a new password. The provider and operational boundaries are defined in [ADR-0011](../decisions/0011-postgresql-dynamic-credential-leases.md) and [the target setup guide](../operations/postgres-dynamic-credential-provider.md). Automated checks and manual recovery tests are pending developer verification. This does not rotate static secret values or schedule their replacement.
 
 ### DEK rotation / data re-encryption
 
-Parent-key rewrap is preferred for routine KEK/project-key rotation and does not require a new DEK. If a DEK is compromised or the data encryption format must change, decrypt the logical secret version under authorization, generate a fresh DEK and nonce, encrypt to a new immutable envelope revision, verify it, atomically switch the active-envelope pointer, and retain the prior envelope according to incident/backup policy. Never mutate logical version history or reuse the DEK. Record a distinct audit action and counts; never log plaintext or key bytes.
+Parent-key rewrap is preferred for routine KEK/project-key rotation and does not require a new DEK. If a DEK is compromised or the data encryption format must change, decrypt the logical secret version under authorization, generate a fresh DEK and nonce, encrypt to a new immutable envelope revision, verify it, atomically switch the active-envelope pointer, and retain the prior envelope according to incident/backup policy. Never reuse the DEK. Record a distinct audit action and counts; never log plaintext or key bytes. The DEK-compromise workflow is not implemented.
 
 ## Failure and rollback
 
-- **Partial batch or worker crash:** lease expires; resume from durable cursor. Already rewrapped records are recognized by active key version and skipped safely.
+- **Partial batch or worker crash:** the transaction rolls back and releases its row lock; resume from the last committed durable cursor. Already rewrapped records no longer match the old-key query and are skipped safely.
 - **New key version unusable:** stop activation, keep old version available, and retry or abandon the new version after accounting for every record wrapped under it.
 - **Provider outage/throttling:** pause and retry with bounded backoff; do not mark keys retired or acknowledge incomplete progress.
 - **Verification mismatch:** halt the rotation, preserve both key versions/envelopes and backup, raise a security incident, and do not advance active pointers for unverified records.

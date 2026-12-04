@@ -21,22 +21,23 @@ const maxConfigFileSize = 1 << 20
 // Config contains non-secret settings and the contents loaded from secret files.
 // Do not log this structure or add a formatter that prints its fields.
 type Config struct {
-	Environment             string   `json:"environment"`
-	HTTPAddr                string   `json:"http_addr"`
-	DashboardURL            string   `json:"dashboard_url"`
-	WorkerHealthAddr        string   `json:"worker_health_addr"`
-	LogLevel                string   `json:"log_level"`
-	LogFormat               string   `json:"log_format"`
-	RootKeyDir              string   `json:"root_key_dir"`
-	AuditSigningKeyFile     string   `json:"audit_signing_key_file"`
-	AuditCheckpointInterval Duration `json:"audit_checkpoint_interval"`
-	ReadHeaderTimeout       Duration `json:"read_header_timeout"`
-	ReadTimeout             Duration `json:"read_timeout"`
-	WriteTimeout            Duration `json:"write_timeout"`
-	IdleTimeout             Duration `json:"idle_timeout"`
-	ShutdownTimeout         Duration `json:"shutdown_timeout"`
-	Database                Database `json:"database"`
-	Redis                   Redis    `json:"redis"`
+	Environment                     string   `json:"environment"`
+	HTTPAddr                        string   `json:"http_addr"`
+	DashboardURL                    string   `json:"dashboard_url"`
+	WorkerHealthAddr                string   `json:"worker_health_addr"`
+	LogLevel                        string   `json:"log_level"`
+	LogFormat                       string   `json:"log_format"`
+	RootKeyDir                      string   `json:"root_key_dir"`
+	AuditSigningKeyFile             string   `json:"audit_signing_key_file"`
+	DynamicCredentialAllowedTargets []string `json:"dynamic_credential_allowed_targets"`
+	AuditCheckpointInterval         Duration `json:"audit_checkpoint_interval"`
+	ReadHeaderTimeout               Duration `json:"read_header_timeout"`
+	ReadTimeout                     Duration `json:"read_timeout"`
+	WriteTimeout                    Duration `json:"write_timeout"`
+	IdleTimeout                     Duration `json:"idle_timeout"`
+	ShutdownTimeout                 Duration `json:"shutdown_timeout"`
+	Database                        Database `json:"database"`
+	Redis                           Redis    `json:"redis"`
 }
 
 type Duration time.Duration
@@ -130,6 +131,11 @@ func Load() (Config, error) {
 	if err := loadPasswords(&cfg); err != nil {
 		return Config{}, err
 	}
+	allowedTargets, err := normalizeAllowedTargets(cfg.DynamicCredentialAllowedTargets)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.DynamicCredentialAllowedTargets = allowedTargets
 	if err := validate(cfg); err != nil {
 		return Config{}, err
 	}
@@ -178,6 +184,9 @@ func applyEnvironment(cfg *Config) error {
 	setString("LOG_FORMAT", &cfg.LogFormat)
 	setString("ROOT_KEY_DIR", &cfg.RootKeyDir)
 	setString("AUDIT_SIGNING_KEY_FILE", &cfg.AuditSigningKeyFile)
+	if value, ok := os.LookupEnv("DYNAMIC_CREDENTIAL_ALLOWED_TARGETS"); ok {
+		cfg.DynamicCredentialAllowedTargets = splitAllowedTargets(value)
+	}
 	setString("DATABASE_HOST", &cfg.Database.Host)
 	setString("DATABASE_NAME", &cfg.Database.Name)
 	setString("DATABASE_USER", &cfg.Database.User)
@@ -224,6 +233,59 @@ func applyEnvironment(cfg *Config) error {
 		cfg.Redis.TLS = tlsEnabled
 	}
 	return nil
+}
+
+func splitAllowedTargets(value string) []string {
+	parts := strings.Split(value, ",")
+	targets := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if target := strings.TrimSpace(part); target != "" {
+			targets = append(targets, target)
+		}
+	}
+	return targets
+}
+
+func normalizeAllowedTargets(targets []string) ([]string, error) {
+	normalized := make([]string, 0, len(targets))
+	seen := make(map[string]struct{}, len(targets))
+	for _, target := range targets {
+		host, portText, err := net.SplitHostPort(strings.TrimSpace(target))
+		port, portErr := strconv.Atoi(portText)
+		host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+		if err != nil || portErr != nil || port < 1 || port > 65535 || !validHostAllowlistEntry(host) {
+			return nil, errors.New("DYNAMIC_CREDENTIAL_ALLOWED_TARGETS must contain exact host:port targets without wildcards")
+		}
+		canonical := net.JoinHostPort(host, strconv.Itoa(port))
+		if _, exists := seen[canonical]; !exists {
+			seen[canonical] = struct{}{}
+			normalized = append(normalized, canonical)
+		}
+	}
+	return normalized, nil
+}
+
+func validHostAllowlistEntry(host string) bool {
+	if host == "" {
+		return false
+	}
+	if net.ParseIP(host) != nil {
+		return true
+	}
+	if len(host) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func loadPasswords(cfg *Config) error {

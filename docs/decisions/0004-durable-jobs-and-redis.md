@@ -14,3 +14,7 @@ Write jobs and outbox events transactionally in PostgreSQL. Dispatch opaque job 
 ## Consequences
 
 Adds outbox/dispatcher/reconciliation logic and PostgreSQL write load, but allows queue rebuild and avoids treating Redis persistence/failover as the sole durable guarantee. External side effects require provider idempotency or recovery logic. Redis durability and HA still need production qualification.
+
+The first Phase 6 project-key rotation is database-bound and uses a PostgreSQL job row, row locks, a durable cursor, and transactionally committed progress/audit events. It does not publish work to Redis because there is no external side effect to deliver. This is a narrow implementation of durable job state, not acceptance of the general Redis Streams outbox design above.
+
+The PostgreSQL dynamic credential lease worker also polls authoritative PostgreSQL state directly for expiry/revocation and retry. It does not use Redis Streams. Its provider side effect is idempotent by generated lease role name, and each finalized state transition commits with its audit event. General outbox delivery remains unimplemented.

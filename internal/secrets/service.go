@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rivergate-dev/rivergate/internal/audit"
 	"github.com/rivergate-dev/rivergate/internal/cryptography"
+	"github.com/rivergate-dev/rivergate/internal/dynamiccredentials"
 	"github.com/rivergate-dev/rivergate/internal/identity"
 	"github.com/rivergate-dev/rivergate/internal/keymanagement"
 )
@@ -32,13 +33,15 @@ type Service struct {
 	audit      *audit.PostgresStore
 	identities *identity.Store
 	keys       *keymanagement.Service
+	dynamic    *dynamiccredentials.Service
 }
 
-func NewService(pool *pgxpool.Pool, auditStore *audit.PostgresStore, identities *identity.Store, keys *keymanagement.Service) (*Service, error) {
-	if pool == nil || auditStore == nil || identities == nil || keys == nil {
-		return nil, errors.New("PostgreSQL, audit, identity and key-management services are required")
+func NewService(pool *pgxpool.Pool, auditStore *audit.PostgresStore, identities *identity.Store,
+	keys *keymanagement.Service, dynamic *dynamiccredentials.Service) (*Service, error) {
+	if pool == nil || auditStore == nil || identities == nil || keys == nil || dynamic == nil {
+		return nil, errors.New("PostgreSQL, audit, identity, key-management and dynamic-credential services are required")
 	}
-	return &Service{pool: pool, audit: auditStore, identities: identities, keys: keys}, nil
+	return &Service{pool: pool, audit: auditStore, identities: identities, keys: keys, dynamic: dynamic}, nil
 }
 
 type Organization struct {

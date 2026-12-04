@@ -66,7 +66,21 @@ func (s *Service) encrypt(ctx context.Context, orgID, projectID, environmentID, 
 
 func insertVersion(ctx context.Context, tx pgx.Tx, orgID, projectID, environmentID, secretID string,
 	versionNumber int, versionID string, keyRef keymanagement.Reference, envelope cryptography.Envelope, principalID string) error {
-	_, err := tx.Exec(ctx, `INSERT INTO secret_versions (organization_id, project_id, environment_id, secret_id,
+	// Hold a shared row lock through the secret transaction. Project-key
+	// activation takes an exclusive update lock, which fences writes that
+	// resolved the old active key before rotation began.
+	var activeKeyID string
+	err := tx.QueryRow(ctx, `SELECT key_id FROM key_records
+		WHERE organization_id=$1 AND project_id=$2 AND key_id=$3 AND key_version=$4
+		AND key_type='project_key' AND status='active' FOR SHARE`,
+		orgID, projectID, keyRef.ID, keyRef.Version).Scan(&activeKeyID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrConflict
+	}
+	if err != nil {
+		return ErrUnavailable
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO secret_versions (organization_id, project_id, environment_id, secret_id,
 		version_number, version_id, envelope_format, aad_version, algorithm, project_key_id, project_key_version,
 		dek_id, dek_version, nonce, ciphertext, wrapped_dek, created_by)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,

@@ -5,9 +5,11 @@ import (
 	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/rivergate-dev/rivergate/internal/audit"
 	"github.com/rivergate-dev/rivergate/internal/authorization"
 	"github.com/rivergate-dev/rivergate/internal/identity"
+	"github.com/rivergate-dev/rivergate/internal/keymanagement"
 )
 
 type KeyMetadata struct {
@@ -113,4 +115,36 @@ func (s *Service) ListAuditEvents(ctx context.Context, principalID, organization
 		return nil, 0, errors.Join(ErrUnavailable, err)
 	}
 	return items, nextBefore, nil
+}
+
+func (s *Service) StartProjectKeyRotation(ctx context.Context, principalID, organizationID, projectID string) (keymanagement.RotationJob, error) {
+	if err := s.authorize(ctx, principalID, organizationID, authorization.Project, projectID,
+		authorization.ManageKeys, "key.project.rotate.start"); err != nil {
+		return keymanagement.RotationJob{}, err
+	}
+	job, err := s.keys.StartProjectKeyRotation(ctx, organizationID, projectID, keymanagement.Actor{
+		Type: "human", ID: principalID, RequestID: requestIDFromContext(ctx),
+	})
+	if err != nil {
+		return keymanagement.RotationJob{}, ErrUnavailable
+	}
+	return job, nil
+}
+
+func (s *Service) GetProjectKeyRotation(ctx context.Context, principalID, organizationID, projectID, jobID string) (keymanagement.RotationJob, error) {
+	if err := s.authorize(ctx, principalID, organizationID, authorization.Project, projectID,
+		authorization.ManageKeys, "key.project.rotate.status"); err != nil {
+		return keymanagement.RotationJob{}, err
+	}
+	job, err := s.keys.GetProjectKeyRotation(ctx, organizationID, projectID, jobID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return keymanagement.RotationJob{}, ErrNotFound
+	}
+	if err != nil {
+		return keymanagement.RotationJob{}, ErrUnavailable
+	}
+	if err := s.record(ctx, organizationID, principalID, "key.project.rotate.status", "project-key-rotation", job.ID, "success"); err != nil {
+		return keymanagement.RotationJob{}, err
+	}
+	return job, nil
 }

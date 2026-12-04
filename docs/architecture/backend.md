@@ -1,6 +1,6 @@
 # Backend architecture
 
-**Status:** Phases 1–3 implementation and developer-reported verification complete. Phase 4 OpenAPI, personal API tokens, Go SDK/CLI, local password bootstrap, administrator-managed OIDC and bounded recovery are implemented; manual verification remains pending. Phase 5 API-backed dashboard and platform administration are implemented; manual workflow verification remains pending. Independent security review and OIDC/bootstrap smoke remain rollout gates.
+**Status:** Phases 1–3 implementation and developer-reported verification complete. Phase 4 OpenAPI, personal API tokens, Go SDK/CLI, local password bootstrap, administrator-managed OIDC and bounded recovery are implemented; manual verification remains pending. Phase 5 API-backed dashboard and platform administration are implemented; developer-reported checks passed, while manual workflow review remains open. Project-key rotation checks were developer-reported passing on 2026-12-04. Dynamic PostgreSQL credential and lease code is in progress; its checks and manual target/recovery exercise remain pending. Independent security review and OIDC/bootstrap smoke remain rollout gates.
 
 ## Runtime topology
 
@@ -15,11 +15,11 @@ The foundation uses Go 1.27, [`chi` v5.4.0](https://github.com/go-chi/chi/releas
 - `internal/platform/migrations` embeds ordered SQL files, serializes migration runs with a PostgreSQL advisory lock and records SHA-256 checksums. Editing an already-applied migration is an error. Migrations are transactional and run only through `cmd/migrate`.
 - `internal/platform/httpx` supplies request IDs, panic recovery, stable sanitized JSON errors and health handlers. It never logs panic values or dependency errors in health responses.
 - `internal/platform/logging` initializes JSON or text `slog` output. Phase 1 contains no secret business data or key material.
-- `internal/worker` is a process/health shell with no registered job handlers. It is not a functional job runner yet.
+- `internal/worker` serves dependency health, creates signed audit checkpoints, and polls PostgreSQL for project-key rotation batches and dynamic credential expiry/revocation. General outbox delivery and static-secret rotation schedules remain future work.
 - `dashboard/` initializes React, TypeScript, Vite, Tailwind, TanStack Query, React Router, shadcn/ui configuration, ESLint and Vitest.
 - CI runs Go tests/vet/build, dashboard lint/tests/build and Compose configuration validation.
 
-The developer reported successful Phase 2 unit/integration tests, lint, build, and Compose validation for the earlier implementation. Phase 2 includes audit append/read gate and signed checkpoints, cryptographic envelope/key hierarchy, local root provider, local password bootstrap, encrypted admin-configured OIDC, explicit identity/role mapping, bounded operator recovery, sessions/CSRF verifiers, tenant membership, and default-deny authorization. The revised auth path has not yet been manually verified. Phase 3 implements organization/project/environment lifecycle, secret versions and retrieval, scoped access policies, and audited soft deletion; developer-reported verification passed. Phase 4 adds a served OpenAPI document, principal-bound personal tokens, SDK, CLI, and auth lifecycle endpoints. See the [developer API guide](../api/developer-guide.md). Manual Phase 4 verification remains pending. Phase 5 provides API-backed dashboard workflows and platform administration; manual verification is pending. Rotation, dynamic credentials, and retention/purge are later roadmap work. Independent security review and an end-to-end local-password-to-Keycloak smoke remain rollout gates.
+The developer reported successful Phase 2 unit/integration tests, lint, build, and Compose validation for the earlier implementation. Phase 2 includes audit append/read gate and signed checkpoints, cryptographic envelope/key hierarchy, local root provider, local password bootstrap, encrypted admin-configured OIDC, explicit identity/role mapping, bounded operator recovery, sessions/CSRF verifiers, tenant membership, and default-deny authorization. The revised auth path has not yet been manually verified. Phase 3 implements organization/project/environment lifecycle, secret versions and retrieval, scoped access policies, and audited soft deletion; developer-reported verification passed. Phase 4 adds a served OpenAPI document, principal-bound personal tokens, SDK, CLI, and auth lifecycle endpoints. See the [developer API guide](../api/developer-guide.md). Manual Phase 4 verification remains pending. Phase 5 provides API-backed dashboard workflows and platform administration; developer-reported checks passed, while manual workflow review is open. Phase 6 project-key rotation checks were developer-reported passing on 2026-12-04, while manual recovery verification remains pending. The current dynamic PostgreSQL credential code is not yet tested; organization/root rotation and static-secret schedules remain later increments. Independent security review and an end-to-end local-password-to-Keycloak smoke remain rollout gates.
 
 ## Dependency direction
 
@@ -39,7 +39,8 @@ Recommended internal package responsibilities:
 - `authorization`: normalized principal/resource/action checks, role bindings, policy evaluation and decision reason codes.
 - `secrets`: organization, project, environment, policy and secret use cases. Keep it one Go package grouped by resource in files while the domain is small; extract a package only when a stable interface and independent ownership justify it.
 - `cryptography`: envelope format, AES-GCM, canonical AAD, format migrations, bounds and wrapping primitives.
-- `keymanagement` and `keyprovider`: key metadata/hierarchy service and local root-key provider. External providers and automated rotation/rewrap state machines are future work.
+- `keymanagement` and `keyprovider`: key metadata/hierarchy service, project-key DEK rewrap, organization KEK access for provider-config wrapping, and local root-key provider. Root/organization rotation and external providers remain future work.
+- `dynamiccredentials`: provider interface and PostgreSQL adapter, encrypted target configuration, durable issue/renew/revoke/expiry state and worker recovery. Additional providers and static-secret schedules remain future work.
 - `audit`: append-only event API and integrity verification.
 - `platform`: validated config, SQL pool, Redis pool, migrations, HTTP middleware and health checks. OpenTelemetry instrumentation is future work.
 
@@ -97,19 +98,19 @@ Dashboard auth should use secure, HttpOnly, SameSite cookies over TLS and CSRF p
 
 ## Transaction and error boundaries
 
-Use PostgreSQL transactions for version creation, current-version pointer update, and audit event. The current implementation uses the local key provider; external KMS calls, durable job state, idempotency records, and outbox workflows are not implemented. When external calls are added, keep them outside long-running SQL transactions where possible, reserve/finalize state with compare-and-swap, and reconcile uncertain outcomes rather than guessing.
+Use PostgreSQL transactions for version creation, current-version pointer update, and audit event. The current implementation uses the local key provider. Project-key rotation and dynamic lease expiry are PostgreSQL-backed workers. Provider calls run outside long-lived SQL transactions; reservation/finalization, hashed idempotency state, retries and audit events are durable in PostgreSQL. General outbox workflows and external KMS calls are not implemented. Reconcile uncertain outcomes rather than guessing.
 
 Errors are typed at module boundaries and mapped once to the API contract. Include wrapped cause only in protected internal logs; client messages are static/sanitized. Never ignore errors from audit, cryptography, authorization, migration, transaction commit, or job acknowledgement.
 
 ## Worker and future jobs
 
-The current worker exposes health and creates signed audit checkpoints; it has no domain job handlers and does not consume Redis Streams. When durable jobs are introduced, keep the design in [ADR-0004](../decisions/0004-durable-jobs-and-redis.md): PostgreSQL owns job state and an outbox, while Redis provides delivery only. Jobs will need stable IDs, bounded non-secret payloads, retry/lease state, idempotency and reconciliation. Those mechanisms are future work and must not be inferred from the current worker process.
+The worker exposes health, creates signed audit checkpoints, processes bounded project-key DEK rewrap batches, and polls PostgreSQL for due dynamic credential expiry/revocation. Lease processing uses durable worker leases and retry state, with state transitions and audit events committed together; it does not use Redis Streams. Other asynchronous workflows must follow [ADR-0004](../decisions/0004-durable-jobs-and-redis.md) after implementation approval.
 
 ## Configuration and process lifecycle
 
 Load environment and optional validated config file into typed structs. Reject missing required settings and unsafe combinations on startup. No sample default credential, production debug mode, or implicit software key in source. Separate config (non-secret) from secret material (mounted file, workload identity or KMS). Redact sensitive config fields from diagnostics.
 
-On shutdown, stop accepting work, drain in-flight HTTP requests, stop checkpoint processing, and close Redis and PostgreSQL pools. Liveness means process can make progress; readiness means required dependencies/configuration are usable. Queue/lease health will be added with the future job runner.
+On shutdown, stop accepting work, drain in-flight HTTP requests and stop background loops before closing Redis and PostgreSQL pools. Liveness means process can make progress; readiness reports required dependency health. Rotation-job backlog and last-success health reporting remain future improvements.
 
 ## API evolution
 

@@ -11,6 +11,8 @@ import (
 
 	"github.com/rivergate-dev/rivergate/internal/audit"
 	"github.com/rivergate-dev/rivergate/internal/config"
+	dynamiccredentials "github.com/rivergate-dev/rivergate/internal/dynamiccredentials"
+	postgrescredentials "github.com/rivergate-dev/rivergate/internal/dynamiccredentials/postgres"
 	"github.com/rivergate-dev/rivergate/internal/identity"
 	"github.com/rivergate-dev/rivergate/internal/keymanagement"
 	"github.com/rivergate-dev/rivergate/internal/keyprovider"
@@ -78,7 +80,16 @@ func run() error {
 	if err != nil {
 		return errors.New("configure key management")
 	}
-	secretService, err := secrets.NewService(db, auditStore, identityStore, keyService)
+	dynamicService, err := dynamiccredentials.NewService(db, keyService, auditStore,
+		func(providerConfig dynamiccredentials.ProviderConfig) (dynamiccredentials.Provider, error) {
+			return postgrescredentials.New(postgrescredentials.Config{DSN: providerConfig.DSN,
+				AllowInsecureDevelopment: providerConfig.AllowInsecureDevelopment,
+				AllowedTargets:           providerConfig.AllowedTargets})
+		}, cfg.Environment == "development" || cfg.Environment == "test", cfg.DynamicCredentialAllowedTargets)
+	if err != nil {
+		return errors.New("configure dynamic credential service")
+	}
+	secretService, err := secrets.NewService(db, auditStore, identityStore, keyService, dynamicService)
 	if err != nil {
 		return errors.New("configure secret service")
 	}

@@ -17,6 +17,7 @@ tags:
   - name: Projects
   - name: Environments
   - name: Secrets
+  - name: Dynamic Credentials
 security:
   - BearerToken: []
   - BrowserSession: []
@@ -456,6 +457,172 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/key-rotations:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+    post:
+      tags: [Projects]
+      operationId: startProjectKeyRotation
+      summary: Start or resume the current project-key rewrap job
+      description: Requires project key-management permission. Activates a new project key and asynchronously rewraps historical DEKs in durable PostgreSQL batches. Secret ciphertext and plaintext are not changed or returned; previous keys are retained.
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      responses:
+        '202':
+          description: Rotation job accepted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectKeyRotationJob' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/key-rotations/{job}:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - name: job
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [Projects]
+      operationId: getProjectKeyRotation
+      summary: Read project-key rotation status
+      description: Requires project key-management permission. Job state contains key references and progress counts only.
+      responses:
+        '200':
+          description: Current rotation progress
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectKeyRotationJob' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/dynamic-credential-providers:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+    get:
+      tags: [Dynamic Credentials]
+      operationId: listDynamicCredentialProviders
+      summary: List PostgreSQL dynamic credential providers
+      description: Requires project metadata access. Provider credentials are never returned.
+      responses:
+        '200': { $ref: '#/components/responses/Items' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    post:
+      tags: [Dynamic Credentials]
+      operationId: registerPostgresDynamicCredentialProvider
+      summary: Register a PostgreSQL dynamic credential target
+      description: Requires project key-management permission. The DSN is root-wrapped and encrypted at rest. Rivergate validates verified TLS, safe parameter logging, and installed provider functions before saving it.
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [dsn]
+              properties:
+                dsn: { type: string, format: password, writeOnly: true, maxLength: 8192, description: Sensitive provider connection string; never returned. }
+      responses:
+        '201': { $ref: '#/components/responses/Created' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/dynamic-credential-providers/{provider}/leases:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - name: provider
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [Dynamic Credentials]
+      operationId: issueDynamicCredential
+      summary: Issue a PostgreSQL login role with a time-limited lease
+      description: Requires secret-write permission. The generated password is returned once and never stored by Rivergate. Default duration is 3600 seconds and the hard maximum is 86400 seconds. PostgreSQL login expiry is followed by asynchronous role revocation and session termination.
+      parameters:
+        - { $ref: '#/components/parameters/CSRFToken' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody: { $ref: '#/components/requestBodies/DynamicLease' }
+      responses:
+        '201':
+          description: Credential issued after its durable audit event committed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IssuedDynamicCredential' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/dynamic-credential-leases/{lease}:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - name: lease
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [Dynamic Credentials]
+      operationId: getDynamicCredentialLease
+      summary: Read lease metadata
+      responses:
+        '200':
+          description: Lease metadata without credential material
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DynamicCredentialLease' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    delete:
+      tags: [Dynamic Credentials]
+      operationId: revokeDynamicCredential
+      summary: Revoke a lease immediately
+      parameters:
+        - { $ref: '#/components/parameters/CSRFToken' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      responses:
+        '200':
+          description: Revoked lease metadata
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DynamicCredentialLease' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/dynamic-credential-leases/{lease}/renew:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - name: lease
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [Dynamic Credentials]
+      operationId: renewDynamicCredential
+      summary: Rotate the password and extend an active lease
+      description: Requires secret-write permission from the lease owner. The replacement password is returned once and is never stored by Rivergate.
+      parameters:
+        - { $ref: '#/components/parameters/CSRFToken' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody: { $ref: '#/components/requestBodies/DynamicLease' }
+      responses:
+        '200':
+          description: Renewed credential after its durable audit event committed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IssuedDynamicCredential' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/organizations/{organization}/projects:
     parameters: [{ $ref: '#/components/parameters/Organization' }]
     get:
@@ -677,6 +844,12 @@ components:
       required: false
       schema: { type: string }
       description: Required for cookie-authenticated mutations; not used with bearer tokens.
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, minLength: 16, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$' }
+      description: Caller-generated key for safe operation retries; the same key cannot issue a second credential.
     Organization: { name: organization, in: path, required: true, schema: { type: string } }
     Project: { name: project, in: path, required: true, schema: { type: string } }
     Environment: { name: environment, in: path, required: true, schema: { type: string } }
@@ -718,7 +891,75 @@ components:
               description: { type: string }
               tags: { type: array, items: { type: string } }
               expires_at: { type: [string, 'null'], format: date-time }
+    DynamicLease:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              duration_seconds: { type: integer, minimum: 0, maximum: 86400, default: 3600, description: Zero or omission uses the one-hour default; minimum nonzero duration is 60 seconds. }
   schemas:
+    DynamicCredentialProvider:
+      type: object
+      required: [id, organization_id, project_id, type, host, port, database, status, created_at, updated_at]
+      properties:
+        id: { type: string }
+        organization_id: { type: string }
+        project_id: { type: string }
+        type: { type: string, enum: [postgresql] }
+        host: { type: string }
+        port: { type: integer }
+        database: { type: string }
+        status: { type: string, enum: [active, disabled] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    DynamicCredentialLease:
+      type: object
+      required: [id, organization_id, project_id, provider_id, principal_id, status, expires_at, created_at, updated_at]
+      properties:
+        id: { type: string }
+        organization_id: { type: string }
+        project_id: { type: string }
+        provider_id: { type: string }
+        principal_id: { type: string }
+        status: { type: string, enum: [provisioning, active, renewing, revoke_pending, revoked, expired, failed] }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        revoked_at: { type: string, format: date-time }
+    IssuedDynamicCredential:
+      type: object
+      required: [lease, target, username, password, expires_at]
+      properties:
+        lease: { $ref: '#/components/schemas/DynamicCredentialLease' }
+        target:
+          type: object
+          required: [host, port, database]
+          properties:
+            host: { type: string }
+            port: { type: integer }
+            database: { type: string }
+        username: { type: string }
+        password: { type: string, description: Returned once only after durable audit commit; Rivergate does not store it. }
+        expires_at: { type: string, format: date-time }
+    ProjectKeyRotationJob:
+      type: object
+      required: [id, organization_id, project_id, from_key_id, from_key_version, to_key_id, to_key_version, status, processed, total, created_at, updated_at]
+      properties:
+        id: { type: string }
+        organization_id: { type: string }
+        project_id: { type: string }
+        from_key_id: { type: string }
+        from_key_version: { type: integer }
+        to_key_id: { type: string }
+        to_key_version: { type: integer }
+        status: { type: string, enum: [running, completed] }
+        processed: { type: integer, format: int64 }
+        total: { type: integer, format: int64 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
     APIToken:
       type: object
       required: [id, name, created_at, expires_at]

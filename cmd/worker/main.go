@@ -65,5 +65,5 @@ func run() error {
 			logger.Error("close Redis client", "error", err)
 		}
 	}()
-	return worker.Run(ctx, logger, db, cache, cfg.WorkerHealthAddr, cfg, auditSigner)
+	return worker.Run(ctx, logger, db, cache, cfg.WorkerHealthAddr, cfg, auditSigner, rootKeys)
 }

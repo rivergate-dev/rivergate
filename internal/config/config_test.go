@@ -45,6 +45,36 @@ func TestLoadUsesProtectedPasswordFiles(t *testing.T) {
 	}
 }
 
+func TestLoadNormalizesDynamicCredentialAllowedTargets(t *testing.T) {
+	dir := t.TempDir()
+	passwordFile := filepath.Join(dir, "password")
+	if err := os.WriteFile(passwordFile, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setRequiredEnv(t, passwordFile)
+	t.Setenv("DYNAMIC_CREDENTIAL_ALLOWED_TARGETS", " DB.EXAMPLE.INVALID.:5432, 127.0.0.1:5432,db.example.invalid:5432 ")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.DynamicCredentialAllowedTargets) != 2 || cfg.DynamicCredentialAllowedTargets[0] != "db.example.invalid:5432" || cfg.DynamicCredentialAllowedTargets[1] != "127.0.0.1:5432" {
+		t.Fatalf("unexpected normalized allowlist: %#v", cfg.DynamicCredentialAllowedTargets)
+	}
+}
+
+func TestLoadRejectsWildcardDynamicCredentialAllowedTarget(t *testing.T) {
+	dir := t.TempDir()
+	passwordFile := filepath.Join(dir, "password")
+	if err := os.WriteFile(passwordFile, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setRequiredEnv(t, passwordFile)
+	t.Setenv("DYNAMIC_CREDENTIAL_ALLOWED_TARGETS", "*.example.invalid:5432")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "exact host:port") {
+		t.Fatalf("expected wildcard allowlist rejection, got %v", err)
+	}
+}
+
 func TestLoadConfigFileAndEnvironmentOverride(t *testing.T) {
 	dir := t.TempDir()
 	passwordFile := filepath.Join(dir, "password")

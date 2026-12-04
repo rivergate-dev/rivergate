@@ -17,6 +17,26 @@ func (h *Handler) listKeyMetadata(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
+func (h *Handler) startProjectKeyRotation(w http.ResponseWriter, r *http.Request) {
+	job, err := h.service.StartProjectKeyRotation(r.Context(), principal(r),
+		chi.URLParam(r, "organization"), chi.URLParam(r, "project"))
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusAccepted, job)
+}
+
+func (h *Handler) getProjectKeyRotation(w http.ResponseWriter, r *http.Request) {
+	job, err := h.service.GetProjectKeyRotation(r.Context(), principal(r),
+		chi.URLParam(r, "organization"), chi.URLParam(r, "project"), chi.URLParam(r, "job"))
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, job)
+}
+
 func (h *Handler) listAuditEvents(w http.ResponseWriter, r *http.Request) {
 	beforeValue := r.URL.Query().Get("before")
 	before, err := strconv.ParseInt(beforeValue, 10, 64)

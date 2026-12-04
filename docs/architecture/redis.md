@@ -9,7 +9,7 @@
 - Redis never stores root keys, KEKs, plaintext secrets, raw API tokens, or durable audit records.
 - PostgreSQL remains the durable store for tenant metadata, encrypted secret versions, key metadata, identities, and audit events.
 
-Redis is required by the current service configuration. Its current use does not include durable jobs or Redis Streams. The worker has no job handlers; it runs health reporting and signed audit checkpoints.
+Redis is required by the current service configuration. Its current use does not include durable job delivery or Redis Streams. Project-key rotation and dynamic credential lease expiry/revocation are persisted and polled directly in PostgreSQL; the worker also runs signed audit checkpoints and health reporting. PostgreSQL is the authority for lease expiration and retry state, so Redis loss does not erase a dynamic credential lease.
 
 ## Future queue design
 

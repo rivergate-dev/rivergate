@@ -57,6 +57,7 @@ services:
       DATABASE_USER: rivergate
       DATABASE_PASSWORD_FILE: /run/secrets/database_password
       DATABASE_SSLMODE: disable
+      DYNAMIC_CREDENTIAL_ALLOWED_TARGETS: ${DYNAMIC_CREDENTIAL_ALLOWED_TARGETS:-}
       REDIS_ADDR: ""
       REDIS_PASSWORD_FILE: ""
     secrets:

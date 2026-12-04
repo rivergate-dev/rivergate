@@ -54,6 +54,21 @@ export type AuditEntry = {
   occurred_at: string;
   event_hash: string;
 };
+export type KeyRotationJob = {
+  id: string;
+  organization_id: string;
+  project_id: string;
+  from_key_id: string;
+  from_key_version: number;
+  to_key_id: string;
+  to_key_version: number;
+  status: "running" | "completed";
+  processed: number;
+  total: number;
+  created_at: string;
+  updated_at: string;
+  completed_at?: string;
+};
 
 export class APIError extends Error {
   constructor(message: string, readonly status: number, readonly code = "request_failed") {

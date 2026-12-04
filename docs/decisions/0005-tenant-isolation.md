@@ -24,7 +24,7 @@ The local provider wraps organization KEKs with a versioned root key, organizati
 
 Use organization ownership on every tenant row, composite foreign keys, explicit organization-scoped SQL predicates, and backend authorization in every use case. Suspended organizations, memberships, and identities fail authorization closed. RLS may be added as defense in depth with a non-owner runtime role; it is not the only isolation control. AAD binds each encrypted envelope to organization, project, environment, secret, secret version and envelope format/revision.
 
-Key rotation and recovery must be independently tracked at organization and project scope. Phase 2 stores versioned wrapped organization/project key records and can unwrap retained versions, but does not implement key activation changes, rewrapping jobs, DEK rotation, or automated recovery. Do not represent rotation or recovery as an available operation until those workflows and their verification/recovery procedures are implemented and reviewed.
+Key rotation and recovery must be independently tracked at organization and project scope. The Phase 6 first increment adds project-key activation and a durable worker job that rewraps historical per-version DEKs while retaining old project keys. Organization KEK and root-key rewrap, DEK-compromise re-encryption, key retirement, and automated recovery are not implemented. Do not treat key metadata alone as rotation; verify the batch job and restore procedures before relying on it operationally. See [ADR-0010](0010-project-key-rotation-jobs.md).
 
 ## Consequences
 

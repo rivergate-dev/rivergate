@@ -1,6 +1,6 @@
 # Cryptographic architecture
 
-**Status:** Phase 2 cryptographic foundation is implemented and developer-verified: AES-256-GCM envelope and key-wrap primitives, canonical AAD, a versioned local root-key provider, and wrapped organization/project key persistence. Phase 3 adds encrypted secret-version persistence. Independent security review remains pending; production key rotation is not implemented. This design is not a security certification.
+**Status:** Phase 2 cryptographic foundation is implemented and developer-verified: AES-256-GCM envelope and key-wrap primitives, canonical AAD, a versioned local root-key provider, and wrapped organization/project key persistence. Phase 3 adds encrypted secret-version persistence. Phase 6 project-key rotation checks were developer-reported passing on 2026-12-04; manual recovery verification remains open. Dynamic provider DSNs are encrypted with a random DEK wrapped by the organization KEK, but the current dynamic provider code has not been tested. Root/organization rotation and DEK/envelope migration are not implemented. This design is not a security certification.
 
 ## Goals and limits
 
@@ -43,12 +43,14 @@ The local provider uses an explicit operator-controlled bootstrap to provision v
 - **Create:** bootstrap a root-key version; create organization KEKs and project encryption keys; record scope, version, provider and lifecycle metadata. Root and plaintext child-key material is never stored in PostgreSQL or Redis.
 - **Root rotation:** create a new root version, rewrap each organization KEK under it, verify, checkpoint progress, then retire the old root only after required backups and replicas can use the new version.
 - **Organization KEK rotation:** create a new organization KEK version, rewrap each project key in that organization, verify all projects and retained recovery points, then retire the old version by policy.
-- **Project-key rotation:** create a new project key version, rewrap all active DEKs for that project, verify decryptability and counts, then retire the old project key when backups no longer need it.
+- **Project-key rotation:** create a new project key version, rewrap every stored DEK for that project, verify decryptability and counts, and retain the old project key until backup and restore requirements no longer need it. Phase 6 implements the rewrap job; retirement remains a separately controlled future operation.
 - **DEK/data migration:** re-encrypt an affected secret version into a new immutable envelope revision with a fresh DEK only when compromise or format migration requires it; preserve logical secret version history and audit the migration.
 - **Revoke/retire:** block new wraps under retired keys, preserve required unwrap operations for retained ciphertext, and invoke the explicit compromise procedure when compromised. Destroying an old key can make live records and backups unrecoverable.
 - **Recovery:** restore exact key versions and provider access before restoring/serving ciphertext; validate organization and project hierarchy before exposing traffic.
 
-Rotation procedures are documented but rotation jobs, automated rewrap and DEK/envelope migration are not implemented. Future rotation jobs store IDs/cursors only, use leases, checkpoint progress and rerun safely. They must never make prior data inaccessible on ordinary rotation. Rewrap verification unwraps each child key with the new parent version and validates its metadata; never log key bytes or comparison material. Detailed ordered steps and failure handling are in [key lifecycle and custody](key-lifecycle.md).
+Project-key rotation is implemented as a PostgreSQL-backed job that stores IDs/cursors only and checkpoints progress transactionally with its audit event. It does not use Redis leases. The worker rewraps each version DEK under a newly active project key while keeping prior keys retained. Runtime recovery and restore behavior remain to be verified. Root/organization-key rotation and DEK/envelope migration are future work. Rewrap verification must unwrap each child key with the new parent version and validate its metadata; never log key bytes or comparison material. Detailed ordered steps and failure handling are in [key lifecycle and custody](key-lifecycle.md).
+
+The dynamic credential provider's encrypted DSN config follows the organization/project key hierarchy: a random config DEK encrypts the DSN, that DEK is wrapped under the selected organization's KEK version, and PostgreSQL stores the KEK reference, wrapped DEK and ciphertext. Dynamic generated account passwords are not persisted by Rivergate.
 
 ## Post-quantum scope
 

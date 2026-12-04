@@ -1,12 +1,12 @@
 # Rivergate architecture overview
 
-**Status:** Phase 1 and Phase 3 core implementation and developer-reported verification are complete. Phase 2 includes the revised local-password-first, administrator-configured OIDC and bounded recovery implementation, but sign-off remains open pending manual smoke and independent review. Phase 4 API, CLI, SDK and auth-flow implementation is present; manual verification remains pending. Phase 5 dashboard implementation is present; manual workflow verification is pending.
+**Status:** Phase 1 and Phase 3 core implementation and developer-reported verification are complete. Phase 2 includes the revised local-password-first, administrator-configured OIDC and bounded recovery implementation, but sign-off remains open pending manual smoke and independent review. Phase 4 API, CLI, SDK and auth-flow implementation is present; manual verification remains pending. Phase 5 checks were developer-reported passing; browser workflow review remains open. Phase 6 project-key rotation's unit/integration/build checks were developer-reported passing on 2026-12-04, with manual recovery review open. The dynamic PostgreSQL credential provider and lease changes are in progress and have not yet been tested.
 
 ## Product shape
 
-Rivergate is a modular Go monolith with a stateless HTTP API and a worker process. Both use the same internal packages and PostgreSQL schema. The React/TypeScript dashboard uses the public API for browser authentication, organization and resource workflows, secret/version operations, access management, key metadata, audit events and live health. The Go CLI and SDK are independent clients of the public versioned API. The worker currently runs health checks and signed audit checkpoints; it does not process domain jobs. The Kubernetes Operator is future work.
+Rivergate is a modular Go monolith with a stateless HTTP API and a worker process. Both use the same internal packages and PostgreSQL schema. The React/TypeScript dashboard uses the public API for browser authentication, organization and resource workflows, secret/version operations, access management, key metadata, audit events and live health. The Go CLI and SDK are independent clients of the public versioned API. The worker runs signed audit checkpoints, project-key rotation batches, and dynamic credential expiry/revocation polls. The Kubernetes Operator is future work.
 
-PostgreSQL is the durable source of truth for tenant and identity metadata, encrypted secret versions, wrapped data keys, and audit events. Redis currently supports dependency health and short-lived OIDC flow state; it does not deliver background jobs. The durable outbox and job system is a later capability. Key-encryption keys are held by a configured key provider, never in PostgreSQL or Redis.
+PostgreSQL is the durable source of truth for tenant and identity metadata, encrypted secret versions, wrapped data keys, rotation job state, dynamic provider/lease state, and audit events. Redis currently supports dependency health and short-lived OIDC flow state; it does not deliver background jobs. Rotation and lease-expiry workers poll PostgreSQL directly; a general outbox and Redis Streams dispatcher remain later capabilities. Root key material is held by the configured key provider, never in PostgreSQL or Redis; provider connection configuration is encrypted with a DEK wrapped by the organization's KEK.
 
 ```mermaid
 flowchart LR
@@ -18,7 +18,7 @@ flowchart LR
   SEC --> CRYPTO[Crypto and key provider]
   API --> PG[(PostgreSQL)]
   API --> REDIS[(Redis)]
-  WORKER[Go worker: health and audit checkpoints] --> PG
+  WORKER[Go worker: checkpoints, key rotation, lease expiry] --> PG
   WORKER --> AUDIT
   API --> AUDIT[Audit writer]
   CRYPTO --> LOCAL[Local key provider]
@@ -42,7 +42,8 @@ Internal key management protects Rivergate-stored secret data. Customer-facing K
 | `authorization` | policy evaluation and resource/action decisions | UI-only enforcement |
 | `secrets` | organization, project, environment, policy, secret metadata, immutable versions, retrieval and rollback use cases | root key material |
 | `cryptography` | AEAD, envelope format, AAD encoding, crypto metadata validation | HTTP, SQL or tenant policy |
-| `keymanagement` | key metadata and key hierarchy service | secret API transport; automated rotation is future work |
+| `keymanagement` | key metadata and hierarchy service; resumable project-key DEK rewrap | secret API transport; root/organization rotation and key retirement |
+| `dynamiccredentials` | PostgreSQL credential provider contract, encrypted provider configuration, durable lease lifecycle and expiry/revoke worker | general KMS API, additional providers, raw credentials at rest |
 | `keyprovider` | local root-key custody and wrap/unwrap adapter | plaintext root-key persistence in PostgreSQL or Redis |
 | `audit` | durable security events and integrity proofs | operational logs as audit source |
 | `platform` | config, PostgreSQL/Redis clients, migrations, HTTP middleware and health | domain policy decisions |
@@ -75,9 +76,11 @@ Domain packages depend on interfaces, not concrete adapters. `cryptography` rema
 3. Fetch only the authorized encrypted version, unwrap its DEK via the key provider, verify AAD and GCM tag, and return the value over TLS with `Cache-Control: no-store`.
 4. Scrub transient byte buffers where practical; Go does not guarantee reliable zeroization of all copies. Bound response sizes and avoid shared caches.
 
-### Background workflow (future design)
+### Durable background workflows
 
-The following describes a future durable job design. No domain jobs, outbox dispatcher, or Redis Streams consumers are implemented today.
+Project-key rotation is implemented as a PostgreSQL-backed job. It stores job IDs, counters and a composite cursor; the worker polls and commits bounded DEK rewrap batches with their audit records. Dynamic credential leases also use PostgreSQL state as their source of truth; the worker polls due expiry/revocation state, applies the target-side revocation, then commits the lease transition and audit event. Neither workflow requires Redis job delivery. Automated checks for key rotation were developer-reported passing; the new dynamic-credential code still needs tests and manual target/recovery exercises.
+
+A general outbox dispatcher and Redis Streams consumers are future work for workflows that need external side effects or delivery beyond PostgreSQL.
 
 1. An API transaction will write domain state plus an outbox entry in PostgreSQL.
 2. Dispatcher publishes an opaque job ID to a Redis Stream and marks the outbox entry delivered. A crash at either boundary can cause duplicate publication, so consumers must be idempotent.
@@ -96,7 +99,7 @@ The following describes a future durable job design. No domain jobs, outbox disp
 
 ## Scale and availability model
 
-API and worker processes are stateless apart from bounded request memory; PostgreSQL, Redis, and the local key provider are runtime dependencies. Horizontal API scaling requires shared session state and consistent protected key files. The worker currently runs signed audit checkpoints and health reporting; job concurrency and queue scaling are future concerns. PostgreSQL connection pools must be sized across all replicas, not per process in isolation. Readiness reflects required dependency health.
+API and worker processes are stateless apart from bounded request memory; PostgreSQL, Redis, and the local key provider are runtime dependencies. Horizontal API scaling requires shared session state and consistent protected key files. The worker runs signed audit checkpoints plus PostgreSQL-backed project-key rotation and dynamic credential expiry/revocation loops; broader queue scaling and external side-effect delivery are future concerns. PostgreSQL connection pools must be sized across all replicas, not per process in isolation. Readiness reflects required dependency health.
 
 Initial consistency is transactional within PostgreSQL. External side effects (KMS, credential engines, Kubernetes writes) cannot be part of a PostgreSQL transaction. Represent each operation as a durable state machine with an idempotency key, explicit retry policy, timeout, and reconciliation path. Never silently report completion when an external effect is uncertain.
 
@@ -104,7 +107,7 @@ Initial consistency is transactional within PostgreSQL. External side effects (K
 
 ```text
 cmd/{server,worker,migrate,bootstrap-admin,recovery-admin,root-keygen,audit-keygen,rivergate}/
-internal/{audit,authorization,config,cryptography,identity,keymanagement,keyprovider,secrets,server,worker,platform}/
+internal/{audit,authorization,config,cryptography,dynamiccredentials,identity,keymanagement,keyprovider,secrets,server,worker,platform}/
 internal/platform/migrations/sql/
 api/openapi.yaml
 sdk/go/rivergate/
@@ -113,7 +116,7 @@ compose.yaml
 docs/{architecture,decisions,operations,security}/
 ```
 
-Keep one Go module and create packages only when the corresponding roadmap capability starts. Operator, rotation, dynamic credentials, outbox jobs, and observability implementation are not present. Do not add separate services or repositories before a concrete ownership/scaling requirement exists.
+Keep one Go module and create packages only when the corresponding roadmap capability starts. Project-key rewrap and the PostgreSQL dynamic credential/lease implementation are the first Phase 6 increments; tests for the latter are pending. Root/organization rotation, DEK-compromise re-encryption, static-secret rotation schedules, additional dynamic providers, a general outbox/Redis Streams system, the Operator and expanded observability remain open. Do not add separate services or repositories before a concrete ownership/scaling requirement exists.
 
 ## Milestones and exit criteria
 
@@ -124,8 +127,8 @@ Keep one Go module and create packages only when the corresponding roadmap capab
 | 2 Security foundation | **Implementation present; sign-off incomplete:** audit, envelope encryption/key hierarchy, local root provider, default-deny authorization, local password setup, encrypted administrator-managed Keycloak, explicit identity mapping and bounded operator recovery | manually exercise bootstrap/OIDC/recovery, complete independent security review, close findings and record evidence |
 | 3 Core secrets | **Complete:** organization/project/environment lifecycle, secrets, versions, retrieval, rollback, metadata and inherited scoped access policies | user-reported unit/integration tests, lint, build and Compose validation passed |
 | 4 ANUBIS API, CLI and SDK | **Implementation present:** OpenAPI, CLI, Go SDK, personal token lifecycle, bootstrap/OIDC/recovery endpoints and developer docs | manual API, authentication, token lifecycle, SDK, CLI and build verification pending |
-| 5 ANUBIS management dashboard | bootstrap/OIDC/recovery, workspace and tenant hierarchy, secrets and versions, key/authorization views, essential audit logs | real API-backed workflows and permission/accessibility review; no placeholder pages |
-| 6 ANUBIS KMS, rotation and dynamic secrets | internal key lifecycle hardening, separately approved customer-facing KMS, resumable key/secret rotation, leases and provider integrations | real cryptographic/target-system operations; retry, idempotency, failure and recovery evidence |
+| 5 ANUBIS management dashboard | **Implementation present:** bootstrap/OIDC, workspace and tenant hierarchy, secrets and versions, key/authorization views, essential audit logs | developer-reported automated checks passed; browser workflow and permission/accessibility review remain |
+| 6 ANUBIS KMS, rotation and dynamic secrets | **In progress:** project-key DEK rewrap and first PostgreSQL dynamic credential lifecycle implementation. Customer-facing KMS requires separate approval. | run checks for new code; disposable target tests for issue/renew/revoke/expiry, worker restart, audit failure and log redaction; manual project-key recovery evidence; separate approval for customer-facing KMS |
 | 7 Kubernetes Operator | Kubebuilder, CRDs, secure auth, authorized synchronization, reconciliation/status and Helm | unit/integration, envtest/Kind, upgrade and failure/recovery tests |
 | 8 THOTH observability | OpenTelemetry, metrics/logs/traces, health, alerts and scoped integrations | real signals without sensitive/high-cardinality labels; separate from audit |
 | Final hardening and release | Compose/external dependencies, Helm, HA/scaling, performance/security review, upgrade/rollback, backup/restore and release automation | tested operational and recovery procedures plus release evidence |

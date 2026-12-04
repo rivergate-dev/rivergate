@@ -59,7 +59,7 @@ Secret bodies contain `name`, `type`, `value`, and optional `description`, `tags
 
 ## Phase boundaries
 
-The core Phase 3 requirements are organization/project/environment resources, secret CRUD and metadata, immutable version history, explicit retrieval, rollback-as-new-version, and scoped access policies. Phase 4's OpenAPI, CLI, SDK, personal token lifecycle, and developer-facing documentation are described in the [developer guide](../api/developer-guide.md) and [ADR-0009](../decisions/0009-personal-api-tokens.md). The unified dashboard is Phase 5. Rotation, dynamic credentials, retention/purge operations, and disaster-recovery workflows belong to later milestones. Automated key rotation and recovery remain governed by [ADR-0005](../decisions/0005-tenant-isolation.md).
+The core Phase 3 requirements are organization/project/environment resources, secret CRUD and metadata, immutable version history, explicit retrieval, rollback-as-new-version, and scoped access policies. Phase 4's OpenAPI, CLI, SDK, personal token lifecycle, and developer-facing documentation are described in the [developer guide](../api/developer-guide.md) and [ADR-0009](../decisions/0009-personal-api-tokens.md). The unified dashboard is Phase 5. Phase 6 includes project-key rotation under [ADR-0010](../decisions/0010-project-key-rotation-jobs.md) and the first PostgreSQL dynamic credential provider/lease workflow under [ADR-0011](../decisions/0011-postgresql-dynamic-credential-leases.md); automated checks and target review for the latter are pending. Organization/root rotation, DEK-compromise re-encryption, scheduled rotation of stored static secrets, retention/purge operations, and disaster-recovery workflows remain open.
 
 ## Code organization
 

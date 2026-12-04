@@ -24,21 +24,21 @@ import (
 const maxSecretSize = cryptography.MaxPlaintextSize
 
 var (
-	ErrForbidden  = errors.New("operation is not authorized")
-	ErrNotFound   = errors.New("resource not found")
-	ErrConflict   = errors.New("resource already exists or is unavailable")
-	ErrInvalid    = errors.New("invalid request")
-	ErrUnavailable = errors.New("secret service is unavailable")
-	componentPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+	ErrForbidden      = errors.New("operation is not authorized")
+	ErrNotFound       = errors.New("resource not found")
+	ErrConflict       = errors.New("resource already exists or is unavailable")
+	ErrInvalid        = errors.New("invalid request")
+	ErrUnavailable    = errors.New("secret service is unavailable")
+	componentPattern  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
 	secretNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$`)
-	tagPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`)
+	tagPattern        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`)
 )
 
 type Service struct {
-	pool  *pgxpool.Pool
-	audit *audit.PostgresStore
+	pool       *pgxpool.Pool
+	audit      *audit.PostgresStore
 	identities *identity.Store
-	keys *keymanagement.Service
+	keys       *keymanagement.Service
 }
 
 func NewService(pool *pgxpool.Pool, auditStore *audit.PostgresStore, identities *identity.Store, keys *keymanagement.Service) (*Service, error) {
@@ -56,37 +56,37 @@ type Organization struct {
 }
 
 type Project struct {
-	ID          string    `json:"id"`
-	OrganizationID string `json:"organization_id"`
-	Slug        string    `json:"slug"`
-	DisplayName string    `json:"display_name"`
-	Description string    `json:"description"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID             string    `json:"id"`
+	OrganizationID string    `json:"organization_id"`
+	Slug           string    `json:"slug"`
+	DisplayName    string    `json:"display_name"`
+	Description    string    `json:"description"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 type Environment struct {
-	ID          string    `json:"id"`
-	OrganizationID string `json:"organization_id"`
-	ProjectID   string    `json:"project_id"`
-	Slug        string    `json:"slug"`
-	DisplayName string    `json:"display_name"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID             string    `json:"id"`
+	OrganizationID string    `json:"organization_id"`
+	ProjectID      string    `json:"project_id"`
+	Slug           string    `json:"slug"`
+	DisplayName    string    `json:"display_name"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 type Secret struct {
-	ID          string     `json:"id"`
-	OrganizationID string  `json:"organization_id"`
-	ProjectID   string     `json:"project_id"`
-	EnvironmentID string  `json:"environment_id"`
-	Name        string     `json:"name"`
-	Description string     `json:"description"`
-	Type        string     `json:"type"`
-	Tags        []string   `json:"tags"`
-	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
-	Version     int        `json:"version"`
-	CreatedBy   string     `json:"created_by"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+	ID             string     `json:"id"`
+	OrganizationID string     `json:"organization_id"`
+	ProjectID      string     `json:"project_id"`
+	EnvironmentID  string     `json:"environment_id"`
+	Name           string     `json:"name"`
+	Description    string     `json:"description"`
+	Type           string     `json:"type"`
+	Tags           []string   `json:"tags"`
+	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
+	Version        int        `json:"version"`
+	CreatedBy      string     `json:"created_by"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
 type Version struct {
@@ -137,6 +137,61 @@ func (s *Service) ListOrganizations(ctx context.Context, principalID string) ([]
 		return nil, err
 	}
 	return result, nil
+}
+
+func (s *Service) GetOrganization(ctx context.Context, principalID, orgID string) (Organization, error) {
+	if err := s.authorize(ctx, principalID, orgID, authorization.Organization, orgID, authorization.ReadMetadata, "organization.read"); err != nil {
+		return Organization{}, err
+	}
+	var item Organization
+	err := s.pool.QueryRow(ctx, `SELECT organization_id, slug, display_name, created_at FROM organizations
+		WHERE organization_id = $1 AND status = 'active'`, orgID).
+		Scan(&item.ID, &item.Slug, &item.DisplayName, &item.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Organization{}, ErrNotFound
+	}
+	if err != nil {
+		return Organization{}, ErrUnavailable
+	}
+	if err := s.record(ctx, orgID, principalID, "organization.read", "organization", orgID, "success"); err != nil {
+		return Organization{}, err
+	}
+	return item, nil
+}
+
+func (s *Service) UpdateOrganization(ctx context.Context, principalID, orgID, displayName, requestID string) (Organization, error) {
+	if strings.TrimSpace(displayName) == "" || len(displayName) > 255 {
+		return Organization{}, ErrInvalid
+	}
+	if err := s.authorize(ctx, principalID, orgID, authorization.Organization, orgID, authorization.ManageOrg, "organization.update"); err != nil {
+		return Organization{}, err
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return Organization{}, ErrUnavailable
+	}
+	defer tx.Rollback(context.Background())
+	var item Organization
+	err = tx.QueryRow(ctx, `UPDATE organizations SET display_name = $2
+		WHERE organization_id = $1 AND status = 'active'
+		RETURNING organization_id, slug, display_name, created_at`, orgID, strings.TrimSpace(displayName)).
+		Scan(&item.ID, &item.Slug, &item.DisplayName, &item.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Organization{}, ErrNotFound
+	}
+	if err != nil {
+		return Organization{}, ErrUnavailable
+	}
+	if err := s.audit.AppendInTransaction(ctx, tx, audit.Event{
+		Organization: orgID, ActorType: "human", ActorID: principalID, Action: "organization.update",
+		ResourceType: "organization", ResourceID: orgID, Outcome: "success", RequestID: requestID,
+	}); err != nil {
+		return Organization{}, ErrUnavailable
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Organization{}, ErrUnavailable
+	}
+	return item, nil
 }
 
 func (s *Service) CreateOrganization(ctx context.Context, principalID, slug, displayName, requestID string) (Organization, error) {
@@ -231,6 +286,135 @@ func (s *Service) GrantMember(ctx context.Context, principalID, orgID, memberID,
 	return nil
 }
 
+func (s *Service) RevokeMember(ctx context.Context, principalID, orgID, memberID, requestID string) error {
+	if memberID == "" {
+		return ErrInvalid
+	}
+	if err := s.authorize(ctx, principalID, orgID, authorization.Organization, orgID, authorization.ManageOrg, "organization.membership.revoke"); err != nil {
+		return err
+	}
+	var exists bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM organization_memberships
+		WHERE organization_id = $1 AND principal_id = $2 AND status = 'active')`, orgID, memberID).Scan(&exists); err != nil {
+		return ErrUnavailable
+	}
+	if !exists {
+		return ErrNotFound
+	}
+	if err := s.identities.RevokeOrganizationMembership(ctx, principalID, memberID, orgID, requestID); err != nil {
+		if auditErr := s.record(ctx, orgID, principalID, "organization.membership.revoke", "identity", memberID, "failure"); auditErr != nil {
+			return auditErr
+		}
+		return ErrConflict
+	}
+	return nil
+}
+
+func (s *Service) ListPolicyBindings(ctx context.Context, principalID, orgID, scopeType, scopeID string) ([]identity.PolicyBinding, error) {
+	if !validScopedPolicyScope(authorization.ScopeType(scopeType)) || scopeID == "" {
+		return nil, ErrInvalid
+	}
+	if err := s.authorize(ctx, principalID, orgID, authorization.Organization, orgID, authorization.ManagePolicy, "policy.binding.list"); err != nil {
+		return nil, err
+	}
+	if err := s.validatePolicyTarget(ctx, orgID, authorization.ScopeType(scopeType), scopeID); err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT binding_id, organization_id, principal_id, scope_type, scope_id, role, status, created_at
+		FROM policy_bindings WHERE organization_id = $1 AND scope_type = $2 AND scope_id = $3
+		ORDER BY principal_id, role, binding_id`, orgID, scopeType, scopeID)
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	defer rows.Close()
+	items := make([]identity.PolicyBinding, 0)
+	for rows.Next() {
+		var item identity.PolicyBinding
+		if err := rows.Scan(&item.ID, &item.OrganizationID, &item.PrincipalID, &item.ScopeType,
+			&item.ScopeID, &item.Role, &item.Status, &item.CreatedAt); err != nil {
+			return nil, ErrUnavailable
+		}
+		items = append(items, item)
+	}
+	if rows.Err() != nil {
+		return nil, ErrUnavailable
+	}
+	if err := s.record(ctx, orgID, principalID, "policy.binding.list", "policy-scope", scopeID, "success"); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func (s *Service) GrantPolicyBinding(ctx context.Context, principalID, orgID, memberID, scopeType, scopeID, role, requestID string) (identity.PolicyBinding, error) {
+	scope := authorization.ScopeType(scopeType)
+	if !validScopedPolicyScope(scope) || memberID == "" || scopeID == "" || !validMemberRole(authorization.Role(role)) {
+		return identity.PolicyBinding{}, ErrInvalid
+	}
+	if err := s.authorize(ctx, principalID, orgID, authorization.Organization, orgID, authorization.ManagePolicy, "policy.binding.grant"); err != nil {
+		return identity.PolicyBinding{}, err
+	}
+	if err := s.validatePolicyTarget(ctx, orgID, scope, scopeID); err != nil {
+		return identity.PolicyBinding{}, err
+	}
+	item, err := s.identities.GrantPolicyBinding(ctx, principalID, memberID, orgID, scope, scopeID,
+		authorization.Role(role), requestID)
+	if err != nil {
+		if auditErr := s.record(ctx, orgID, principalID, "policy.binding.grant", "policy-scope", scopeID, "failure"); auditErr != nil {
+			return identity.PolicyBinding{}, auditErr
+		}
+		return identity.PolicyBinding{}, ErrConflict
+	}
+	return item, nil
+}
+
+func (s *Service) RevokePolicyBinding(ctx context.Context, principalID, orgID, bindingID, requestID string) error {
+	if bindingID == "" {
+		return ErrInvalid
+	}
+	if err := s.authorize(ctx, principalID, orgID, authorization.Organization, orgID, authorization.ManagePolicy, "policy.binding.revoke"); err != nil {
+		return err
+	}
+	err := s.identities.RevokePolicyBinding(ctx, principalID, orgID, bindingID, requestID)
+	if err != nil {
+		if auditErr := s.record(ctx, orgID, principalID, "policy.binding.revoke", "policy-binding", bindingID, "failure"); auditErr != nil {
+			return auditErr
+		}
+		return ErrNotFound
+	}
+	return nil
+}
+
+func validScopedPolicyScope(scope authorization.ScopeType) bool {
+	return scope == authorization.Project || scope == authorization.Environment || scope == authorization.Secret
+}
+
+func (s *Service) validatePolicyTarget(ctx context.Context, orgID string, scope authorization.ScopeType, scopeID string) error {
+	var exists bool
+	var query string
+	switch scope {
+	case authorization.Project:
+		query = `SELECT EXISTS (SELECT 1 FROM projects WHERE organization_id = $1 AND project_id = $2 AND status = 'active')`
+	case authorization.Environment:
+		query = `SELECT EXISTS (SELECT 1 FROM environments e JOIN projects p USING (organization_id, project_id)
+			WHERE e.organization_id = $1 AND e.environment_id = $2 AND e.status = 'active' AND p.status = 'active')`
+	case authorization.Secret:
+		query = `SELECT EXISTS (SELECT 1 FROM secrets s
+			JOIN environments e USING (organization_id, project_id, environment_id)
+			JOIN projects p USING (organization_id, project_id)
+			WHERE s.organization_id = $1 AND s.secret_id = $2 AND s.status = 'active'
+			AND e.status = 'active' AND p.status = 'active')`
+	default:
+		return ErrInvalid
+	}
+	if err := s.pool.QueryRow(ctx, query, orgID, scopeID).Scan(&exists); err != nil {
+		return ErrUnavailable
+	}
+	if !exists {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Service) ListProjects(ctx context.Context, principalID, orgID string) ([]Project, error) {
 	if err := s.authorize(ctx, principalID, orgID, authorization.Organization, orgID, authorization.ReadMetadata, "project.list"); err != nil {
 		return nil, err
@@ -256,6 +440,26 @@ func (s *Service) ListProjects(ctx context.Context, principalID, orgID string) (
 		return nil, err
 	}
 	return items, nil
+}
+
+func (s *Service) GetProject(ctx context.Context, principalID, orgID, projectID string) (Project, error) {
+	if err := s.authorize(ctx, principalID, orgID, authorization.Project, projectID, authorization.ReadMetadata, "project.read"); err != nil {
+		return Project{}, err
+	}
+	var item Project
+	err := s.pool.QueryRow(ctx, `SELECT project_id, organization_id, slug, display_name, description, created_at
+		FROM projects WHERE organization_id = $1 AND project_id = $2 AND status = 'active'`, orgID, projectID).
+		Scan(&item.ID, &item.OrganizationID, &item.Slug, &item.DisplayName, &item.Description, &item.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Project{}, ErrNotFound
+	}
+	if err != nil {
+		return Project{}, ErrUnavailable
+	}
+	if err := s.record(ctx, orgID, principalID, "project.read", "project", projectID, "success"); err != nil {
+		return Project{}, err
+	}
+	return item, nil
 }
 
 func (s *Service) CreateProject(ctx context.Context, principalID, orgID, slug, displayName, description, requestID string) (Project, error) {
@@ -315,6 +519,71 @@ func (s *Service) CreateProject(ctx context.Context, principalID, orgID, slug, d
 	return Project{ID: projectID, OrganizationID: orgID, Slug: slug, DisplayName: strings.TrimSpace(displayName), Description: strings.TrimSpace(description), CreatedAt: time.Now().UTC()}, nil
 }
 
+func (s *Service) UpdateProject(ctx context.Context, principalID, orgID, projectID, displayName, description, requestID string) (Project, error) {
+	if strings.TrimSpace(displayName) == "" || len(displayName) > 255 || len(description) > 2048 {
+		return Project{}, ErrInvalid
+	}
+	if err := s.authorize(ctx, principalID, orgID, authorization.Project, projectID, authorization.ManageOrg, "project.update"); err != nil {
+		return Project{}, err
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return Project{}, ErrUnavailable
+	}
+	defer tx.Rollback(context.Background())
+	var item Project
+	err = tx.QueryRow(ctx, `UPDATE projects SET display_name = $3, description = $4, updated_at = now()
+		WHERE organization_id = $1 AND project_id = $2 AND status = 'active'
+		RETURNING project_id, organization_id, slug, display_name, description, created_at`,
+		orgID, projectID, strings.TrimSpace(displayName), strings.TrimSpace(description)).Scan(
+		&item.ID, &item.OrganizationID, &item.Slug, &item.DisplayName, &item.Description, &item.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Project{}, ErrNotFound
+	}
+	if err != nil {
+		return Project{}, ErrUnavailable
+	}
+	if err := s.audit.AppendInTransaction(ctx, tx, audit.Event{
+		Organization: orgID, ActorType: "human", ActorID: principalID, Action: "project.update",
+		ResourceType: "project", ResourceID: projectID, Outcome: "success", RequestID: requestID,
+	}); err != nil {
+		return Project{}, ErrUnavailable
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Project{}, ErrUnavailable
+	}
+	return item, nil
+}
+
+func (s *Service) DeleteProject(ctx context.Context, principalID, orgID, projectID, requestID string) error {
+	if err := s.authorize(ctx, principalID, orgID, authorization.Project, projectID, authorization.ManageOrg, "project.delete"); err != nil {
+		return err
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return ErrUnavailable
+	}
+	defer tx.Rollback(context.Background())
+	command, err := tx.Exec(ctx, `UPDATE projects SET status = 'deleted', updated_at = now()
+		WHERE organization_id = $1 AND project_id = $2 AND status = 'active'`, orgID, projectID)
+	if err != nil {
+		return ErrUnavailable
+	}
+	if command.RowsAffected() != 1 {
+		return ErrNotFound
+	}
+	if err := s.audit.AppendInTransaction(ctx, tx, audit.Event{
+		Organization: orgID, ActorType: "human", ActorID: principalID, Action: "project.delete",
+		ResourceType: "project", ResourceID: projectID, Outcome: "success", RequestID: requestID,
+	}); err != nil {
+		return ErrUnavailable
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ErrUnavailable
+	}
+	return nil
+}
+
 func (s *Service) ListEnvironments(ctx context.Context, principalID, orgID, projectID string) ([]Environment, error) {
 	if err := s.authorize(ctx, principalID, orgID, authorization.Project, projectID, authorization.ReadMetadata, "environment.list"); err != nil {
 		return nil, err
@@ -342,6 +611,29 @@ func (s *Service) ListEnvironments(ctx context.Context, principalID, orgID, proj
 		return nil, err
 	}
 	return items, nil
+}
+
+func (s *Service) GetEnvironment(ctx context.Context, principalID, orgID, projectID, environmentID string) (Environment, error) {
+	if err := s.authorize(ctx, principalID, orgID, authorization.Environment, environmentID, authorization.ReadMetadata, "environment.read"); err != nil {
+		return Environment{}, err
+	}
+	var item Environment
+	err := s.pool.QueryRow(ctx, `SELECT e.environment_id, e.organization_id, e.project_id, e.slug, e.display_name, e.created_at
+		FROM environments e JOIN projects p USING (organization_id, project_id)
+		JOIN organizations o USING (organization_id)
+		WHERE e.organization_id = $1 AND e.project_id = $2 AND e.environment_id = $3
+		AND e.status = 'active' AND p.status = 'active' AND o.status = 'active'`, orgID, projectID, environmentID).
+		Scan(&item.ID, &item.OrganizationID, &item.ProjectID, &item.Slug, &item.DisplayName, &item.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Environment{}, ErrNotFound
+	}
+	if err != nil {
+		return Environment{}, ErrUnavailable
+	}
+	if err := s.record(ctx, orgID, principalID, "environment.read", "environment", environmentID, "success"); err != nil {
+		return Environment{}, err
+	}
+	return item, nil
 }
 
 func (s *Service) CreateEnvironment(ctx context.Context, principalID, orgID, projectID, slug, displayName, requestID string) (Environment, error) {
@@ -376,6 +668,72 @@ func (s *Service) CreateEnvironment(ctx context.Context, principalID, orgID, pro
 		return Environment{}, ErrUnavailable
 	}
 	return Environment{ID: environmentID, OrganizationID: orgID, ProjectID: projectID, Slug: slug, DisplayName: strings.TrimSpace(displayName), CreatedAt: time.Now().UTC()}, nil
+}
+
+func (s *Service) UpdateEnvironment(ctx context.Context, principalID, orgID, projectID, environmentID, displayName, requestID string) (Environment, error) {
+	if strings.TrimSpace(displayName) == "" || len(displayName) > 255 {
+		return Environment{}, ErrInvalid
+	}
+	if err := s.authorize(ctx, principalID, orgID, authorization.Environment, environmentID, authorization.ManageOrg, "environment.update"); err != nil {
+		return Environment{}, err
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return Environment{}, ErrUnavailable
+	}
+	defer tx.Rollback(context.Background())
+	var item Environment
+	err = tx.QueryRow(ctx, `UPDATE environments SET display_name = $4, updated_at = now()
+		WHERE organization_id = $1 AND project_id = $2 AND environment_id = $3 AND status = 'active'
+		RETURNING environment_id, organization_id, project_id, slug, display_name, created_at`,
+		orgID, projectID, environmentID, strings.TrimSpace(displayName)).Scan(
+		&item.ID, &item.OrganizationID, &item.ProjectID, &item.Slug, &item.DisplayName, &item.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Environment{}, ErrNotFound
+	}
+	if err != nil {
+		return Environment{}, ErrUnavailable
+	}
+	if err := s.audit.AppendInTransaction(ctx, tx, audit.Event{
+		Organization: orgID, ActorType: "human", ActorID: principalID, Action: "environment.update",
+		ResourceType: "environment", ResourceID: environmentID, Outcome: "success", RequestID: requestID,
+	}); err != nil {
+		return Environment{}, ErrUnavailable
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Environment{}, ErrUnavailable
+	}
+	return item, nil
+}
+
+func (s *Service) DeleteEnvironment(ctx context.Context, principalID, orgID, projectID, environmentID, requestID string) error {
+	if err := s.authorize(ctx, principalID, orgID, authorization.Environment, environmentID, authorization.ManageOrg, "environment.delete"); err != nil {
+		return err
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return ErrUnavailable
+	}
+	defer tx.Rollback(context.Background())
+	command, err := tx.Exec(ctx, `UPDATE environments SET status = 'deleted', updated_at = now()
+		WHERE organization_id = $1 AND project_id = $2 AND environment_id = $3 AND status = 'active'`,
+		orgID, projectID, environmentID)
+	if err != nil {
+		return ErrUnavailable
+	}
+	if command.RowsAffected() != 1 {
+		return ErrNotFound
+	}
+	if err := s.audit.AppendInTransaction(ctx, tx, audit.Event{
+		Organization: orgID, ActorType: "human", ActorID: principalID, Action: "environment.delete",
+		ResourceType: "environment", ResourceID: environmentID, Outcome: "success", RequestID: requestID,
+	}); err != nil {
+		return ErrUnavailable
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ErrUnavailable
+	}
+	return nil
 }
 
 func (s *Service) CreateSecret(ctx context.Context, principalID, orgID, projectID, environmentID string, input SecretInput, requestID string) (Secret, error) {
@@ -441,10 +799,10 @@ func (s *Service) Rollback(ctx context.Context, principalID, orgID, projectID, e
 	if versionNumber < 1 {
 		return Secret{}, ErrInvalid
 	}
-	if err := s.authorize(ctx, principalID, orgID, authorization.Environment, environmentID, authorization.WriteSecret, "secret.rollback"); err != nil {
+	if err := s.authorize(ctx, principalID, orgID, authorization.Secret, secretID, authorization.WriteSecret, "secret.rollback"); err != nil {
 		return Secret{}, err
 	}
-	allowed, err := s.identities.Authorize(ctx, principalID, orgID, authorization.Environment, environmentID, authorization.ReadValue)
+	allowed, err := s.identities.Authorize(ctx, principalID, orgID, authorization.Secret, secretID, authorization.ReadValue)
 	if err != nil {
 		return Secret{}, ErrUnavailable
 	}
@@ -493,7 +851,7 @@ func (s *Service) writeNewVersionValue(ctx context.Context, principalID, orgID, 
 	if err := validateSecretValue(input.Type, value); err != nil {
 		return Secret{}, err
 	}
-	if err := s.authorize(ctx, principalID, orgID, authorization.Environment, environmentID, authorization.WriteSecret, action); err != nil {
+	if err := s.authorize(ctx, principalID, orgID, authorization.Secret, secretID, authorization.WriteSecret, action); err != nil {
 		return Secret{}, err
 	}
 	if err := s.validateEnvironment(ctx, orgID, projectID, environmentID); err != nil {
@@ -547,7 +905,7 @@ func (s *Service) writeNewVersionValue(ctx context.Context, principalID, orgID, 
 }
 
 func (s *Service) GetSecretMetadata(ctx context.Context, principalID, orgID, projectID, environmentID, secretID, requestID string) (Secret, error) {
-	if err := s.authorize(ctx, principalID, orgID, authorization.Environment, environmentID, authorization.ReadMetadata, "secret.metadata.read"); err != nil {
+	if err := s.authorize(ctx, principalID, orgID, authorization.Secret, secretID, authorization.ReadMetadata, "secret.metadata.read"); err != nil {
 		return Secret{}, err
 	}
 	if err := s.validateEnvironment(ctx, orgID, projectID, environmentID); err != nil {
@@ -602,7 +960,7 @@ func (s *Service) ListSecrets(ctx context.Context, principalID, orgID, projectID
 }
 
 func (s *Service) ListVersions(ctx context.Context, principalID, orgID, projectID, environmentID, secretID string, before, limit int, requestID string) ([]Version, error) {
-	if err := s.authorize(ctx, principalID, orgID, authorization.Environment, environmentID, authorization.ReadMetadata, "secret.versions.list"); err != nil {
+	if err := s.authorize(ctx, principalID, orgID, authorization.Secret, secretID, authorization.ReadMetadata, "secret.versions.list"); err != nil {
 		return nil, err
 	}
 	if err := s.validateEnvironment(ctx, orgID, projectID, environmentID); err != nil {
@@ -638,7 +996,7 @@ func (s *Service) ListVersions(ctx context.Context, principalID, orgID, projectI
 }
 
 func (s *Service) ReadVersion(ctx context.Context, principalID, orgID, projectID, environmentID, secretID string, versionNumber int, requestID string) (string, error) {
-	if err := s.authorize(ctx, principalID, orgID, authorization.Environment, environmentID, authorization.ReadValue, "secret.read"); err != nil {
+	if err := s.authorize(ctx, principalID, orgID, authorization.Secret, secretID, authorization.ReadValue, "secret.read"); err != nil {
 		return "", err
 	}
 	if err := s.validateEnvironment(ctx, orgID, projectID, environmentID); err != nil {
@@ -678,7 +1036,7 @@ func (s *Service) ReadVersion(ctx context.Context, principalID, orgID, projectID
 }
 
 func (s *Service) DeleteSecret(ctx context.Context, principalID, orgID, projectID, environmentID, secretID, requestID string) error {
-	if err := s.authorize(ctx, principalID, orgID, authorization.Environment, environmentID, authorization.WriteSecret, "secret.delete"); err != nil {
+	if err := s.authorize(ctx, principalID, orgID, authorization.Secret, secretID, authorization.WriteSecret, "secret.delete"); err != nil {
 		return err
 	}
 	if err := s.validateEnvironment(ctx, orgID, projectID, environmentID); err != nil {
@@ -711,10 +1069,10 @@ func (s *Service) DeleteSecret(ctx context.Context, principalID, orgID, projectI
 }
 
 type storedVersion struct {
-	VersionID string
-	ProjectKeyID string
+	VersionID         string
+	ProjectKeyID      string
 	ProjectKeyVersion uint32
-	Envelope cryptography.Envelope
+	Envelope          cryptography.Envelope
 }
 
 func (s *Service) loadVersion(ctx context.Context, orgID, projectID, environmentID, secretID string, versionNumber int) (storedVersion, error) {
@@ -804,7 +1162,7 @@ func (s *Service) getSecret(ctx context.Context, orgID, projectID, environmentID
 	return item, nil
 }
 
-type rowScanner interface { Scan(...any) error }
+type rowScanner interface{ Scan(...any) error }
 
 func scanSecret(row rowScanner) (Secret, error) {
 	var item Secret
@@ -821,9 +1179,13 @@ func (s *Service) ensureOrganizationKey(ctx context.Context, orgID string, actor
 	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM key_records WHERE organization_id = $1 AND project_id IS NULL AND key_type = 'organization_kek' AND status = 'active')`, orgID).Scan(&exists); err != nil {
 		return err
 	}
-	if exists { return nil }
+	if exists {
+		return nil
+	}
 	if _, err := s.keys.CreateOrganizationKEK(ctx, orgID, actor); err != nil {
-		if queryErr := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM key_records WHERE organization_id = $1 AND project_id IS NULL AND key_type = 'organization_kek' AND status = 'active')`, orgID).Scan(&exists); queryErr == nil && exists { return nil }
+		if queryErr := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM key_records WHERE organization_id = $1 AND project_id IS NULL AND key_type = 'organization_kek' AND status = 'active')`, orgID).Scan(&exists); queryErr == nil && exists {
+			return nil
+		}
 		return err
 	}
 	return nil
@@ -834,9 +1196,13 @@ func (s *Service) ensureProjectKey(ctx context.Context, orgID, projectID string,
 	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM key_records WHERE organization_id = $1 AND project_id = $2 AND key_type = 'project_key' AND status = 'active')`, orgID, projectID).Scan(&exists); err != nil {
 		return err
 	}
-	if exists { return nil }
+	if exists {
+		return nil
+	}
 	if _, err := s.keys.CreateProjectKey(ctx, orgID, projectID, actor); err != nil {
-		if queryErr := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM key_records WHERE organization_id = $1 AND project_id = $2 AND key_type = 'project_key' AND status = 'active')`, orgID, projectID).Scan(&exists); queryErr == nil && exists { return nil }
+		if queryErr := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM key_records WHERE organization_id = $1 AND project_id = $2 AND key_type = 'project_key' AND status = 'active')`, orgID, projectID).Scan(&exists); queryErr == nil && exists {
+			return nil
+		}
 		return err
 	}
 	return nil
@@ -844,8 +1210,12 @@ func (s *Service) ensureProjectKey(ctx context.Context, orgID, projectID string,
 
 func (s *Service) authorize(ctx context.Context, principalID, orgID string, scope authorization.ScopeType, scopeID string, action authorization.Action, eventAction string) error {
 	allowed, err := s.identities.Authorize(ctx, principalID, orgID, scope, scopeID, action)
-	if err != nil { return ErrUnavailable }
-	if !allowed { return s.deny(ctx, orgID, principalID, eventAction, httpResourceType(scope), httpResourceID(scopeID)) }
+	if err != nil {
+		return ErrUnavailable
+	}
+	if !allowed {
+		return s.deny(ctx, orgID, principalID, eventAction, httpResourceType(scope), httpResourceID(scopeID))
+	}
 	return nil
 }
 
@@ -854,22 +1224,30 @@ func (s *Service) deny(ctx context.Context, orgID, principalID, action, resource
 	err := s.audit.Append(ctx, audit.Event{Organization: orgID, ActorType: "human", ActorID: principalID,
 		Action: action, ResourceType: resourceType, ResourceID: resourceID,
 		Outcome: "denied", RequestID: requestID})
-	if err != nil { return ErrUnavailable }
+	if err != nil {
+		return ErrUnavailable
+	}
 	return ErrForbidden
 }
 
 func (s *Service) record(ctx context.Context, orgID, principalID, action, resourceType, resourceID, outcome string) error {
 	err := s.audit.Append(ctx, audit.Event{Organization: orgID, ActorType: "human", ActorID: principalID,
 		Action: action, ResourceType: resourceType, ResourceID: resourceID, Outcome: outcome, RequestID: requestIDFromContext(ctx)})
-	if err != nil { return ErrUnavailable }
+	if err != nil {
+		return ErrUnavailable
+	}
 	return nil
 }
 
 type requestIDKey struct{}
 
-func withRequestID(ctx context.Context, id string) context.Context { return context.WithValue(ctx, requestIDKey{}, id) }
+func withRequestID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, requestIDKey{}, id)
+}
 func requestIDFromContext(ctx context.Context) string {
-	if id, ok := ctx.Value(requestIDKey{}).(string); ok { return id }
+	if id, ok := ctx.Value(requestIDKey{}).(string); ok {
+		return id
+	}
 	return "missing-request-id"
 }
 
@@ -888,17 +1266,26 @@ func validateSecretMetadata(input SecretInput) error {
 	if !secretNamePattern.MatchString(input.Name) || len(input.Description) > 2048 || !validSecretType(input.Type) || len(input.Tags) > 32 {
 		return ErrInvalid
 	}
-	for _, tag := range input.Tags { if !tagPattern.MatchString(tag) { return ErrInvalid } }
+	for _, tag := range input.Tags {
+		if !tagPattern.MatchString(tag) {
+			return ErrInvalid
+		}
+	}
 	return nil
 }
 
 func validateSecretValue(secretType string, value []byte) error {
-	if len(value) > maxSecretSize || (secretType == "json" && !json.Valid(value)) { return ErrInvalid }
+	if len(value) > maxSecretSize || (secretType == "json" && !json.Valid(value)) {
+		return ErrInvalid
+	}
 	return nil
 }
 
 func validSecretType(value string) bool {
-	switch value { case "generic", "database", "api_key", "password", "certificate", "json": return true }
+	switch value {
+	case "generic", "database", "api_key", "password", "certificate", "json":
+		return true
+	}
 	return false
 }
 
@@ -913,15 +1300,34 @@ func validMemberRole(role authorization.Role) bool {
 }
 
 func validComponent(value string) bool { return componentPattern.MatchString(value) }
-func normalizedTags(tags []string) []string { if tags == nil { return []string{} }; return tags }
-func normalizeLimit(value int) int { if value < 1 { return 50 }; if value > 100 { return 100 }; return value }
+func normalizedTags(tags []string) []string {
+	if tags == nil {
+		return []string{}
+	}
+	return tags
+}
+func normalizeLimit(value int) int {
+	if value < 1 {
+		return 50
+	}
+	if value > 100 {
+		return 100
+	}
+	return value
+}
 
 func randomID() (string, error) {
 	var raw [16]byte
-	if _, err := io.ReadFull(rand.Reader, raw[:]); err != nil { return "", err }
+	if _, err := io.ReadFull(rand.Reader, raw[:]); err != nil {
+		return "", err
+	}
 	return hex.EncodeToString(raw[:]), nil
 }
 
 func httpResourceType(scope authorization.ScopeType) string { return string(scope) }
-func httpResourceID(id string) string { if id == "" { return "unknown" }; return id }
-
+func httpResourceID(id string) string {
+	if id == "" {
+		return "unknown"
+	}
+	return id
+}

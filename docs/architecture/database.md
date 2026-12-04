@@ -1,6 +1,6 @@
 # Database architecture
 
-**Status:** Revised design. Phase 2 implements identity, organization membership, policy binding, session, bootstrap credential, key metadata and audit tables. Migration `000005_core_secrets.sql` begins Phase 3 with tenant-scoped project, environment, secret, and immutable encrypted-version tables.
+**Status:** Revised design. Phase 2 implements identity, organization membership, policy binding, session, bootstrap credential, key metadata and audit tables. Migrations `000005_core_secrets.sql` and `000006_secret_access_policies.sql` implement tenant-scoped project, environment, secret, immutable encrypted-version tables, and resource-scoped access policies.
 
 ## Principles
 
@@ -12,7 +12,7 @@ Use UUID identifiers (random UUIDv4 or UUIDv7 after compatibility review) and UT
 
 The list is conceptual; normalize only where it supports constraints and access patterns.
 
-Migration `000005_core_secrets.sql` implements the initial Phase 3 `projects`, `environments`, `secrets`, and `secret_versions` tables. Tenant ownership is carried through composite keys/foreign keys; the current version pointer is a deferred composite foreign key so a new secret and its first version can be committed atomically with the audit event.
+Migration `000005_core_secrets.sql` implements the Phase 3 `projects`, `environments`, `secrets`, and `secret_versions` tables. Migration `000006_secret_access_policies.sql` enables secret-scope policy bindings and enforces organization-unique environment and secret IDs. Tenant ownership is carried through composite keys/foreign keys; the current version pointer is a deferred composite foreign key so a new secret and its first version can be committed atomically with the audit event.
 
 | Table | Important columns and invariants |
 |---|---|
@@ -20,7 +20,7 @@ Migration `000005_core_secrets.sql` implements the initial Phase 3 `projects`, `
 | `identities` | exact unique `(issuer, subject)`, principal ID, mutable email/name claims, active/disabled state |
 | `organization_memberships` | `(organization_id,principal_id)` unique, role/status, tenant and identity FKs |
 | `system_role_bindings` | initial `system_admin` grant from one-time bootstrap; no secret-value permission |
-| `policy_bindings` | organization/project/environment scoped principal role bindings; default-deny action policy |
+| `policy_bindings` | organization/project/environment/secret scoped principal role bindings; child resources inherit parent bindings; default-deny action policy |
 | `auth_sessions` | SHA-256 session and CSRF verifiers, identity, expiry and revocation; no raw browser token |
 | `bootstrap_credentials` | singleton one-time token SHA-256 verifier, expiry and consumption metadata; no raw credential |
 | `teams`, `team_memberships` | organization-scoped team identity and membership |

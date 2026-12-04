@@ -1,6 +1,6 @@
 # Rivergate
 
-Rivergate is an open-source secrets management platform. Phase 1 is complete, Phase 2 security foundations are implemented and developer-verified, and Phase 3 core secret APIs are in progress.
+Rivergate is an open-source secrets management platform. Phase 1 and Phase 2 foundations are implemented and developer-verified. Phase 3 core secrets management is implemented and awaiting developer verification.
 
 ## Repository layout
 
@@ -31,12 +31,12 @@ Implemented foundations include AES-256-GCM envelopes and canonical AAD, version
 
 Phase 2 excludes machine identities, external KMS/HSM adapters, automated key rotation/rewrap, external checkpoint export/WORM integration, break-glass and production deployment guarantees. A future break-glass capability requires a separate security design and explicit authorization.
 
-## Phase 3 status: core API in progress
+## Phase 3 status: core implementation complete; verification pending
 
-The first server slice adds organization, project, environment and secret endpoints, immutable encrypted versions, metadata-only listing, historical retrieval, rollback-as-new-version, soft deletion, tenant-scoped SQL, and fail-closed audited value reads. See the [secrets API contract](docs/architecture/secrets-api.md). OpenAPI generation, scoped policy administration, rate limiting, purge/retention jobs and broader review remain outstanding.
+The API supports organization, project, environment and secret lifecycle operations; scoped access policies; immutable encrypted versions; metadata-only listing; historical retrieval; rollback-as-new-version; soft deletion; tenant-scoped SQL; and fail-closed audited value reads. See the [secrets API contract](docs/architecture/secrets-api.md). OpenAPI/CLI/SDK work is Phase 4, the dashboard is Phase 5, and rotation and dynamic credentials are Phase 6. Retention enforcement and purge workflows remain later work. The current Phase 3 changes have not yet been tested by the developer.
 
 For local OIDC setup, configure `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET_FILE`, and `OIDC_REDIRECT_URL`. Apply migrations, start the stack, then explicitly issue the initial administrator credential with `make bootstrap-admin`. It writes to `.dev/secrets/bootstrap_admin_token`; the credential is never printed. Sign in through `/auth/oidc/login`, then submit that value once to `POST /auth/bootstrap/claim` with the session CSRF token. See [human authentication and local bootstrap](docs/decisions/0008-human-authentication.md) and [development instructions](docs/operations/development.md).
 
-Security decisions are recorded in the [ADR register](docs/decisions/README.md). Root key material is never stored in PostgreSQL or Redis. Phase 3 implementation is proceeding under explicit user direction; independent review and the OIDC/bootstrap smoke exercise remain required before broader rollout.
+Security decisions are recorded in the [ADR register](docs/decisions/README.md). Root key material is never stored in PostgreSQL or Redis. Independent review and the OIDC/bootstrap smoke exercise remain required before broader rollout.
 
 See the [Phase 2 security foundation closeout](docs/architecture/phase-2-security-foundation.md) for implemented scope, limits and exit evidence.

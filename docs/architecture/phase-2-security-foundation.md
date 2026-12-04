@@ -1,6 +1,6 @@
 # Phase 2 security foundation closeout
 
-**Status:** Phase 2 implementation and developer verification complete; independent security review pending. Phase 3 core API work has started under explicit user authorization.
+**Status:** Phase 2 implementation and developer verification complete; independent security review pending. Phase 3 core implementation is complete and awaiting developer verification under explicit user authorization.
 
 ## Implemented scope
 

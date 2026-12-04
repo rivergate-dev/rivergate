@@ -1,6 +1,6 @@
 # Backend architecture
 
-**Status:** Phase 1 and Phase 2 implementation complete; developer verification passed. Initial Phase 3 secret API implementation is in progress; independent security review and OIDC/bootstrap smoke remain rollout gates.
+**Status:** Phase 1 and Phase 2 implementation complete; developer verification passed. Phase 3 core secrets-management implementation is complete and awaiting developer verification. Independent security review and OIDC/bootstrap smoke remain rollout gates.
 
 ## Runtime topology
 
@@ -19,7 +19,7 @@ The foundation uses Go 1.27, [`chi` v5.4.0](https://github.com/go-chi/chi/releas
 - `dashboard/` initializes React, TypeScript, Vite, Tailwind, TanStack Query, React Router, shadcn/ui configuration, ESLint and Vitest.
 - CI runs Go tests/vet/build, dashboard lint/tests/build and Compose configuration validation.
 
-The developer reported successful Phase 2 unit/integration tests, lint, build, and Compose validation. Phase 2 includes audit append/read gate and signed checkpoints, cryptographic envelope/key hierarchy, local root provider, OIDC human sign-in, one-time bootstrap, hashed sessions/CSRF verifiers, tenant membership, and default-deny authorization. Phase 3 now has an initial authenticated API and encrypted version store; see [secrets API contract](secrets-api.md). It does not yet have OpenAPI generation, idempotency keys, rate limiting, or dashboard workflows. Independent security review and OIDC/bootstrap smoke remain rollout gates.
+The developer reported successful Phase 2 unit/integration tests, lint, build, and Compose validation. Phase 2 includes audit append/read gate and signed checkpoints, cryptographic envelope/key hierarchy, local root provider, OIDC human sign-in, one-time bootstrap, hashed sessions/CSRF verifiers, tenant membership, and default-deny authorization. Phase 3 implements organization/project/environment lifecycle, secret versions and retrieval, scoped access policies, and audited soft deletion; see [secrets API contract](secrets-api.md). The current Phase 3 implementation has not been tested by the developer. OpenAPI/CLI/SDK, dashboard workflows, rotation, dynamic credentials, and retention/purge are later roadmap work. Independent security review and OIDC/bootstrap smoke remain rollout gates.
 
 ## Dependency direction
 
@@ -48,17 +48,29 @@ Recommended internal package responsibilities:
 
 ## API contract
 
-Public paths are rooted at `/api/v1`. The initial internal contract is documented in [secrets-api.md](secrets-api.md); OpenAPI generation is still outstanding. Example resource shape:
+Public paths are rooted at `/api/v1`. The current Phase 3 route contract is documented in [secrets-api.md](secrets-api.md); Phase 4 will define the stable generated OpenAPI contract. Example resource shape:
 
 ```text
 POST   /api/v1/organizations
 GET    /api/v1/organizations
+GET    /api/v1/organizations/{org}
+PUT    /api/v1/organizations/{org}
 GET    /api/v1/organizations/{org}/members
 POST   /api/v1/organizations/{org}/members
+DELETE /api/v1/organizations/{org}/members/{principal}
+GET    /api/v1/organizations/{org}/policies?scope_type=...&scope_id=...
+POST   /api/v1/organizations/{org}/policies
+DELETE /api/v1/organizations/{org}/policies/{binding}
 GET    /api/v1/organizations/{org}/projects
 POST   /api/v1/organizations/{org}/projects
+GET    /api/v1/organizations/{org}/projects/{project}
+PUT    /api/v1/organizations/{org}/projects/{project}
+DELETE /api/v1/organizations/{org}/projects/{project}
 GET    /api/v1/organizations/{org}/projects/{project}/environments
 POST   /api/v1/organizations/{org}/projects/{project}/environments
+GET    /api/v1/organizations/{org}/projects/{project}/environments/{env}
+PUT    /api/v1/organizations/{org}/projects/{project}/environments/{env}
+DELETE /api/v1/organizations/{org}/projects/{project}/environments/{env}
 GET    /api/v1/organizations/{org}/projects/{project}/environments/{env}/secrets
 POST   /api/v1/organizations/{org}/projects/{project}/environments/{env}/secrets
 GET    /api/v1/organizations/{org}/projects/{project}/environments/{env}/secrets/{secret}
@@ -70,7 +82,7 @@ GET    /api/v1/organizations/{org}/projects/{project}/environments/{env}/secrets
 POST   /api/v1/organizations/{org}/projects/{project}/environments/{env}/secrets/{secret}/rollback
 ```
 
-The list and metadata endpoints never include values. Retrieval is a distinct explicit operation and requires a specific authorization action. Secret values are in request/response bodies only, never path, query, headers, logs, or error text. The initial API uses bounded cursor/limit pagination and tenant-scoped queries. Idempotency keys and broader cursor support remain follow-up work.
+The list and metadata endpoints never include values. Retrieval is a distinct explicit operation and requires a specific authorization action. Secret values are in request/response bodies only, never path, query, headers, logs, or error text. The API uses bounded cursor/limit pagination and tenant-scoped queries. Idempotency keys and broader cursor support remain follow-up work.
 
 Return a stable error envelope (`code`, safe `message`, `request_id`, optional field errors). Do not reveal whether a resource exists across an unauthorized tenant boundary; use a consistent not-found/denied policy. Include a request/correlation ID, apply authentication then authorization then validation/use case, and add an audit record for security-relevant outcomes. Rate limits are per principal and source with stricter limits on auth and secret reads.
 
@@ -80,7 +92,7 @@ For responses containing values, set `Cache-Control: no-store`, disable intermed
 
 Resolve a principal from a verified session, access token, or workload identity. Normalize its organization memberships and machine scopes. Every protected use case receives an explicit actor, tenant, resource, action, and request ID; use cases must not infer tenant context from an untrusted path alone. Check access to organization, project, environment and operation. Query predicates include organization and parent IDs even after policy evaluation.
 
-Initial policy model: RBAC roles with scoped bindings (organization, project, environment) and a small explicit action set. Add condition language only when concrete product requirements justify it. Default deny; separate read-metadata from read-value, create/update/delete, version rollback, key admin, policy admin, and audit access. Administrative override is explicit, audited, and not implied by a frontend role label.
+Initial policy model: RBAC roles with scoped bindings (organization, project, environment, secret) and a small explicit action set. Project permissions inherit to environments and secrets; environment permissions inherit to secrets. Add condition language only when concrete product requirements justify it. Default deny; separate read-metadata from read-value, create/update/delete, version rollback, key admin, policy admin, and audit access. Administrative override is explicit, audited, and not implied by a frontend role label.
 
 Dashboard auth should use secure, HttpOnly, SameSite cookies over TLS and CSRF protection for state-changing browser requests. Do not store long-lived access tokens in browser local storage. Machine tokens are high-entropy, scoped, expiring, revocable and shown once; persist a verifier/hash, not the raw token. OIDC issuer/client settings are explicit configuration, and redirect URI allowlists are exact.
 

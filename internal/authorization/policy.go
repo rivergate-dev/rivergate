@@ -31,6 +31,7 @@ const (
 	Organization ScopeType = "organization"
 	Project      ScopeType = "project"
 	Environment  ScopeType = "environment"
+	Secret       ScopeType = "secret"
 )
 
 // Allows is deliberately a closed, default-deny mapping. In particular,
@@ -59,5 +60,5 @@ func Allows(role Role, action Action) bool {
 }
 
 func ValidScope(scope ScopeType) bool {
-	return scope == Organization || scope == Project || scope == Environment
+	return scope == Organization || scope == Project || scope == Environment || scope == Secret
 }

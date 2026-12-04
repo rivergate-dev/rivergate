@@ -1,21 +1,40 @@
 # Phase 3 core secrets API
 
-**Status:** Initial implementation in progress. This contract covers the first server slice; it is not yet an OpenAPI specification or a production-readiness claim.
+**Status:** Phase 3 core implementation is in place and awaiting developer verification. This documents the current server routes; it is not the stable, generated OpenAPI contract planned for Phase 4.
 
-All routes use `/api/v1`, require an active OIDC browser session, and return `Cache-Control: no-store`. Mutations require the session CSRF cookie and matching `X-CSRF-Token` header. Values are accepted only in JSON request bodies and never appear in metadata/list responses, audit records, error messages, or logs.
+All routes use `/api/v1`, require an active OIDC browser session, and return `Cache-Control: no-store`. Mutations require the session CSRF cookie and matching `X-CSRF-Token` header. Values are accepted only in JSON request bodies and never appear in metadata/list responses, audit records, error messages, or application logs.
 
-## Resource routes
+## Organization and access control
 
 | Method and path | Permission | Behavior |
 |---|---|---|
 | `GET /organizations` | active membership | List active organizations for the caller. |
 | `POST /organizations` | system identity administration | Create an organization, assign the caller as initial owner, and initialize its organization KEK. |
-| `GET /organizations/{org}/members` | organization management | List organization membership and identity display metadata. |
-| `POST /organizations/{org}/members` | organization management | Grant/update a member role for an existing OIDC identity (`principal_id`, `role`). |
-| `GET /organizations/{org}/projects` | metadata read | List active projects without values. |
+| `GET /organizations/{org}` | organization metadata read | Read the organization record. |
+| `PUT /organizations/{org}` | organization management | Update the display name; the slug and identifier are immutable. |
+| `GET /organizations/{org}/members` | organization management | List active and suspended memberships with identity display metadata. |
+| `POST /organizations/{org}/members` | organization management | Grant or update an organization role for an existing OIDC identity (`principal_id`, `role`). |
+| `DELETE /organizations/{org}/members/{principal}` | organization management | Suspend a member and revoke all of their organization/project/environment/secret policy bindings. The last active owner cannot be removed. |
+| `GET /organizations/{org}/policies?scope_type=...&scope_id=...` | organization policy management | List scoped bindings for a project, environment, or secret. |
+| `POST /organizations/{org}/policies` | organization policy management | Grant/reactivate a scoped binding (`principal_id`, `scope_type`, `scope_id`, `role`). The principal must already be an active organization member. |
+| `DELETE /organizations/{org}/policies/{binding}` | organization policy management | Revoke a scoped binding. |
+
+Organization policy managers are organization owners and admins. Organization membership roles remain managed through the members routes. Scoped policy roles apply at the named scope and inherit down the resource tree: project bindings apply to its environments and secrets; environment bindings apply to its secrets; secret bindings apply only to that secret. Policy evaluation is default-deny and tenant-scoped. There is no policy binding for a different organization through these routes.
+
+## Projects, environments, and secrets
+
+| Method and path | Permission | Behavior |
+|---|---|---|
+| `GET /organizations/{org}/projects` | metadata read | List active projects. |
 | `POST /organizations/{org}/projects` | organization management | Create a project and its project encryption key. |
+| `GET /organizations/{org}/projects/{project}` | metadata read | Read a project record. |
+| `PUT /organizations/{org}/projects/{project}` | project management | Update project display name and description. |
+| `DELETE /organizations/{org}/projects/{project}` | project management | Soft-delete the project. Descendant resources become unavailable; encrypted data is retained. |
 | `GET /organizations/{org}/projects/{project}/environments` | metadata read | List active environments. |
-| `POST /organizations/{org}/projects/{project}/environments` | organization management | Create an environment. |
+| `POST /organizations/{org}/projects/{project}/environments` | project management | Create an environment. |
+| `GET /organizations/{org}/projects/{project}/environments/{environment}` | metadata read | Read an environment record. |
+| `PUT /organizations/{org}/projects/{project}/environments/{environment}` | environment management | Update the environment display name. |
+| `DELETE /organizations/{org}/projects/{project}/environments/{environment}` | environment management | Soft-delete the environment. Its secrets become unavailable; encrypted data is retained. |
 | `GET /organizations/{org}/projects/{project}/environments/{environment}/secrets` | metadata read | Cursor-paginated metadata; `limit` is capped at 100 and `cursor` is the last returned secret ID. |
 | `POST /organizations/{org}/projects/{project}/environments/{environment}/secrets` | secret write | Create a secret and immutable version 1. Returns metadata only. |
 | `GET .../secrets/{secret}` | metadata read | Return metadata and current version number only. |
@@ -30,13 +49,14 @@ Secret bodies contain `name`, `type`, `value`, and optional `description`, `tags
 
 ## Storage and security invariants
 
-- `000005_core_secrets.sql` adds projects, environments, secrets, and immutable encrypted secret versions with composite tenant foreign keys.
+- `000005_core_secrets.sql` adds projects, environments, secrets, and immutable encrypted secret versions with composite tenant foreign keys. `000006_secret_access_policies.sql` enables secret-scope bindings and enforces organization-unique environment and secret IDs for unambiguous policy inheritance.
 - AES-256-GCM encrypts each value with a newly generated DEK. That DEK is wrapped by the active project key. Each version stores ciphertext, nonce, algorithm/format versions, key references, DEK identifier, and wrapped DEK; plaintext is never stored in PostgreSQL or Redis.
 - AAD is built from persisted organization, project, environment, secret, and random version identifiers. Updates and rollback create new version IDs and fresh DEKs.
-- Every metadata read, mutation, and denied decision is audited. Data mutations and their audit event commit in the same PostgreSQL transaction.
+- Business mutations and their audit event commit in the same PostgreSQL transaction. Metadata reads and denied decisions are audited. Lists never include ciphertext or plaintext.
 - A value response is produced only through the ADR-0006 audit gate. Authorization precedes decryption, and no plaintext is returned if the durable success event fails to commit. Expired, deleted, suspended, or cross-tenant resources fail closed.
-- Lists never include ciphertext or plaintext. Soft deletion retains historical ciphertext; purge/retention workflows are not implemented in this slice.
+- Project, environment, and secret deletion is soft deletion. Encrypted versions remain retained and unavailable through the API. Automatic retention enforcement, purge, and recovery workflows are not implemented here; no automatic destruction of historical ciphertext is claimed.
+- These routes do not yet implement request idempotency keys, distributed rate limiting, machine identities, or binary/streaming secret transport. Application request logs do not include bodies.
 
-## Remaining Phase 3 work
+## Phase boundaries
 
-This slice does not yet provide project/environment update or deletion, scoped policy-binding administration, OpenAPI generation, API idempotency keys, rate limiting, retention/purge jobs, value streaming/binary transport, or a dashboard workflow. Automated key rotation and recovery remain later lifecycle work as documented in [ADR-0005](../decisions/0005-tenant-isolation.md). Do not expose these internal routes as a stable public contract until the next implementation/review pass.
+The core Phase 3 requirements are organization/project/environment resources, secret CRUD and metadata, immutable version history, explicit retrieval, rollback-as-new-version, and scoped access policies. Phase 4 will define the stable OpenAPI contract, CLI, SDK, and developer-facing API documentation. The unified dashboard is Phase 5. Rotation, dynamic credentials, retention/purge operations, and disaster-recovery workflows belong to later milestones. Automated key rotation and recovery remain governed by [ADR-0005](../decisions/0005-tenant-isolation.md).

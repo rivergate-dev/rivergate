@@ -24,4 +24,4 @@ This decision does not rotate plaintext static credentials in external systems, 
 
 ## Verification required
 
-Run unit and integration checks, then manually exercise organization rewrap and root rotation with disposable keys. Verify old and new project-key decrypt paths, provider configuration loading, OIDC login across the key switch, worker restart recovery, audit chains, backup restoration, and failure behavior when a required old key is unavailable. Keep old root backups until the recovery window closes.
+The developer reported unit/integration, lint, build and Compose checks passing on 2026-12-04. Manually exercise organization rewrap and root rotation with disposable keys. Verify old and new project-key decrypt paths, provider configuration loading, OIDC login across the key switch, worker restart recovery, audit chains, backup restoration, and failure behavior when a required old key is unavailable. Keep old root backups until the recovery window closes.

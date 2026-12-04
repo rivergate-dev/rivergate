@@ -1,6 +1,6 @@
 # ADR-0013: Scheduled replacement requests for stored secrets
 
-**Status:** Accepted for the initial internal workflow. Automated checks and operator exercise are pending.
+**Status:** Accepted for the initial internal workflow. General automated checks were developer-reported passing on 2026-12-04; schedule-specific behavior and operator exercise remain unverified.
 
 ## Context
 
@@ -21,4 +21,4 @@ The schedule provides durable due-state and audit evidence without pretending to
 
 ## Verification required
 
-Run migration, unit/integration, lint and build checks. Manually set a disposable schedule's due time in PostgreSQL, verify one pending request and one due audit event are created, publish a replacement version and verify request completion/audit atomicity. Also verify that retrying the worker does not duplicate pending requests, rollback does not complete one, policy removal cancels it, and deleted secrets stop scheduling.
+The developer reported the general unit/integration, lint, build and Compose checks passing on 2026-12-04; the schedule does not yet have a dedicated behavior test. Manually set a disposable schedule's due time in PostgreSQL, verify one pending request and one due audit event are created, publish a replacement version and verify request completion/audit atomicity. Also verify that retrying the worker does not duplicate pending requests, rollback does not complete one, policy removal cancels it, and deleted secrets stop scheduling.

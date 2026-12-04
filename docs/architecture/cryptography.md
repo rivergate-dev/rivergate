@@ -1,6 +1,6 @@
 # Cryptographic architecture
 
-**Status:** Phase 2 cryptographic foundation is implemented and developer-verified: AES-256-GCM envelope and key-wrap primitives, canonical AAD, a versioned local root-key provider, and wrapped organization/project key persistence. Phase 3 adds encrypted secret-version persistence. Phase 6 project-key rotation checks were developer-reported passing on 2026-12-04; manual recovery verification remains open. New root/organization rotation code, static-secret schedules, and the dynamic provider still need developer-run checks and operational exercises. DEK compromise/envelope migration is not implemented. This design is not a security certification.
+**Status:** Phase 2 cryptographic foundation is implemented and developer-verified: AES-256-GCM envelope and key-wrap primitives, canonical AAD, a versioned local root-key provider, and wrapped organization/project key persistence. Phase 3 adds encrypted secret-version persistence. The developer reported Phase 6 automated checks passing on 2026-12-04; manual root/org rotation, static-secret schedule, dynamic-provider recovery and restore exercises remain open. DEK compromise/envelope migration is not implemented. This design is not a security certification.
 
 ## Goals and limits
 

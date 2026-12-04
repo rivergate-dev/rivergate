@@ -116,7 +116,7 @@ compose.yaml
 docs/{architecture,decisions,operations,security}/
 ```
 
-Keep one Go module and create packages only when the corresponding roadmap capability starts. Project-key rewrap and the PostgreSQL dynamic credential/lease implementation are the first Phase 6 increments; tests for the latter are pending. Root/organization rotation, DEK-compromise re-encryption, static-secret rotation schedules, additional dynamic providers, a general outbox/Redis Streams system, the Operator and expanded observability remain open. Do not add separate services or repositories before a concrete ownership/scaling requirement exists.
+Keep one Go module and create packages only when the corresponding roadmap capability starts. Phase 6 currently includes project/org/root key rewrap, PostgreSQL dynamic credential leases, and scheduled static-secret replacement requests. Automated checks were developer-reported passing on 2026-12-04; manual rotation/recovery exercises remain open. DEK-compromise re-encryption, additional dynamic providers, a general outbox/Redis Streams system, the Operator and expanded observability remain open. Do not add separate services or repositories before a concrete ownership/scaling requirement exists.
 
 ## Milestones and exit criteria
 

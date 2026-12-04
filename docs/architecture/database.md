@@ -1,6 +1,6 @@
 # Database architecture
 
-**Status:** The current schema includes Phase 2–5 tables, project-key rotation jobs in migration `000010`, dynamic provider/lease metadata in `000011`, root/organization key rotation state/jobs in `000012`, and per-secret rotation schedules/requests in `000013`. The new Phase 6 migrations have not yet been tested by the developer. Migration `000008_retire_legacy_bootstrap_token.sql` removes the obsolete one-time OIDC-claim bootstrap table. Migrations `000005_core_secrets.sql` and `000006_secret_access_policies.sql` implement tenant-scoped project, environment, secret, immutable encrypted-version tables, and resource-scoped access policies.
+**Status:** The current schema includes Phase 2–5 tables, project-key rotation jobs in migration `000010`, dynamic provider/lease metadata in `000011`, root/organization key rotation state/jobs in `000012`, and per-secret rotation schedules/requests in `000013`. The developer reported the migration and integration checks passing on 2026-12-04; manual rotation/schedule exercises remain open. Migration `000008_retire_legacy_bootstrap_token.sql` removes the obsolete one-time OIDC-claim bootstrap table. Migrations `000005_core_secrets.sql` and `000006_secret_access_policies.sql` implement tenant-scoped project, environment, secret, immutable encrypted-version tables, and resource-scoped access policies.
 
 ## Principles
 

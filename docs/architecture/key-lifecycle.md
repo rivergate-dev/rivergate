@@ -1,6 +1,6 @@
 # Key lifecycle, custody and recovery procedures
 
-**Status:** Phase 2 foundation is implemented. Phase 6 now contains project, organization and root rewrap workflows, a PostgreSQL dynamic-credential lease provider, and a worker-backed schedule for requesting replacement static secret versions. This turn's changes have not been tested. Manual rotation, recovery, provider-target and restart exercises remain pending, as does independent security review. DEK-compromise re-encryption, automatic retirement, additional credential-provider integrations, external KMS/HSM adapters and customer-facing KMS APIs are not implemented.
+**Status:** Phase 2 foundation is implemented. Phase 6 contains project, organization and root rewrap workflows, a PostgreSQL dynamic-credential lease provider, and a worker-backed schedule for requesting replacement static secret versions. The developer reported the automated checks passing on 2026-12-04. Manual rotation, recovery, provider-target and restart exercises remain pending, as does independent security review. DEK-compromise re-encryption, automatic retirement, additional credential-provider integrations, external KMS/HSM adapters and customer-facing KMS APIs are not implemented.
 
 ## Hierarchy and separation
 
@@ -64,7 +64,7 @@ Before starting, create and verify a database backup and confirm root-key recove
 
 ### Dynamic PostgreSQL credential rotation and expiry
 
-The first provider creates leased PostgreSQL login roles that inherit a selected restricted base role. Renewal replaces the password, terminates existing role sessions, and resets the expiry. Revocation disables login, clears the password, removes the base-role membership, and terminates active sessions. A PostgreSQL-backed worker processes expired leases and retries provider failures. Provider and lease state contains no plaintext generated password; audit events commit with Rivergate state transitions before the API returns a new password. The provider and operational boundaries are defined in [ADR-0011](../decisions/0011-postgresql-dynamic-credential-leases.md) and [the target setup guide](../operations/postgres-dynamic-credential-provider.md). Automated checks and manual recovery tests are pending developer verification.
+The first provider creates leased PostgreSQL login roles that inherit a selected restricted base role. Renewal replaces the password, terminates existing role sessions, and resets the expiry. Revocation disables login, clears the password, removes the base-role membership, and terminates active sessions. A PostgreSQL-backed worker processes expired leases and retries provider failures. Provider and lease state contains no plaintext generated password; audit events commit with Rivergate state transitions before the API returns a new password. The provider and operational boundaries are defined in [ADR-0011](../decisions/0011-postgresql-dynamic-credential-leases.md) and [the target setup guide](../operations/postgres-dynamic-credential-provider.md). Automated checks were developer-reported passing on 2026-12-04; manual target and recovery tests remain pending.
 
 ### Scheduled replacement of stored static values
 

@@ -829,7 +829,17 @@ paths:
       tags: [Secrets]
       operationId: listSecretRotationRequests
       responses:
-        '200': { $ref: '#/components/responses/Items' }
+        '200':
+          description: Recent rotation requests for this secret
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/SecretRotationRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
   /api/v1/organizations/{organization}/projects/{project}/environments/{environment}/secrets/{secret}/versions:
     parameters:

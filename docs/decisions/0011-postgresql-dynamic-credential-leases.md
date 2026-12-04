@@ -1,6 +1,6 @@
 # ADR-0011: PostgreSQL dynamic credential leases
 
-**Status:** Accepted for the first Phase 6 provider increment. Customer-facing KMS APIs remain unapproved and out of scope. Runtime verification and security review are pending.
+**Status:** Accepted for the first Phase 6 provider increment. The developer reported automated checks passing on 2026-12-04. Disposable target/recovery exercises and independent security review remain pending. Customer-facing KMS APIs remain unapproved and out of scope.
 
 ## Context
 
@@ -21,8 +21,8 @@ ANUBIS needs provider-backed, short-lived credentials with explicit expiration, 
 
 The PostgreSQL API supports provider registration/listing, issue, lease metadata, renew, revoke, scheduled expiry, worker recovery and durable audit. The provider setup is target-DBA work and is documented in [the PostgreSQL provider guide](../operations/postgres-dynamic-credential-provider.md). Expiration prevents new password authentication only where the target's `pg_hba.conf` uses SCRAM for these generated accounts; current sessions are terminated when the worker processes revocation. A stopped worker can delay session termination, so the target and worker must be monitored.
 
-This decision does not define root or organization KEK rotation, DEK-compromise re-encryption, generic secret rotation schedules, additional credential providers, customer-facing KMS APIs, external WORM export, or guarantees against a malicious target DBA. Each additional provider or customer-facing KMS operation requires its own threat review and authorization design. A customer-facing KMS API needs separate explicit product/security approval.
+This decision does not define DEK-compromise re-encryption, additional credential providers, customer-facing KMS APIs, external WORM export, or guarantees against a malicious target DBA. Each additional provider or customer-facing KMS operation requires its own threat review and authorization design. A customer-facing KMS API needs separate explicit product/security approval.
 
 ## Verification required
 
-Before calling the provider production-ready, run the local target smoke in the provider guide; test issuance, renewal, manual revoke, automatic expiry, worker restart/retry, audit-store failure, log redaction, SCRAM-only login, and current-session termination. Review the security-definer SQL and target logging/authentication configuration independently. Record evidence and findings before closing Phase 6.
+The developer reported automated checks passing on 2026-12-04. Before calling the provider production-ready, run the local target smoke in the provider guide; test issuance, renewal, manual revoke, automatic expiry, worker restart/retry, audit-store failure, log redaction, SCRAM-only login, and current-session termination. Review the security-definer SQL and target logging/authentication configuration independently. Record evidence and findings before closing Phase 6.

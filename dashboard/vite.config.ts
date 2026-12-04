@@ -15,6 +15,7 @@ export default defineConfig({
     host: "0.0.0.0",
     proxy: {
       "/health": apiTarget,
+      "/auth": apiTarget,
       "/api": apiTarget,
     },
   },

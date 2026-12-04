@@ -12,11 +12,11 @@ Use HTTPS for deployed instances. The Go SDK rejects plain HTTP except on loopba
 
 ## Browser sign-in and API tokens
 
-Human sign-in uses the configured OIDC provider. Open `/auth/oidc/login`; the callback validates state, nonce, issuer, audience and the exact callback URL before establishing an HttpOnly browser session. Browser mutations require the `rivergate_csrf` cookie value in the `X-CSRF-Token` header.
+Human sign-in uses the configured OIDC provider. Open `/auth/oidc/login` using the exact host configured in `OIDC_REDIRECT_URL`; local Compose uses `http://127.0.0.1:8080`, not `localhost`. The callback validates state, nonce, issuer, audience and the exact callback URL before establishing an HttpOnly browser session, then redirects to `DASHBOARD_URL` (local Compose: `http://127.0.0.1:5173`). Browser mutations require the `rivergate_csrf` cookie value in the `X-CSRF-Token` header. The local Vite server proxies `/auth` to the API.
 
 CLI and SDK calls use personal API tokens. A token belongs to the signed-in OIDC identity, inherits that identity's current organization memberships and policies, and has no permissions of its own. It cannot grant access that the user lacks. Tokens are random, shown once, stored in PostgreSQL only as SHA-256 verifiers, audited on issue/revoke, immediately revocable, and expire within 90 days. Token creation and revocation are available only to the owning browser session and require CSRF validation. `GET /auth/tokens` returns metadata only.
 
-The current dashboard does not yet have a token management screen. Sign in through `/auth/oidc/login`, then open `/health/live` on the same API origin and use that page's developer console. This keeps the token request on the API origin. Issue a token without printing the token into console history:
+The current dashboard does not yet have a token management screen. After OIDC redirects to the dashboard, open its developer console and issue a token without printing the token into console history:
 
 ```js
 const csrfCookie = document.cookie.split("; ").find((part) => part.startsWith("rivergate_csrf="));

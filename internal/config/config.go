@@ -23,6 +23,7 @@ const maxConfigFileSize = 1 << 20
 type Config struct {
 	Environment             string   `json:"environment"`
 	HTTPAddr                string   `json:"http_addr"`
+	DashboardURL            string   `json:"dashboard_url"`
 	WorkerHealthAddr        string   `json:"worker_health_addr"`
 	LogLevel                string   `json:"log_level"`
 	LogFormat               string   `json:"log_format"`
@@ -117,6 +118,7 @@ func Load() (Config, error) {
 	cfg := Config{
 		Environment:             "development",
 		HTTPAddr:                ":8080",
+		DashboardURL:            "http://127.0.0.1:5173",
 		WorkerHealthAddr:        ":8081",
 		LogLevel:                "info",
 		LogFormat:               "json",
@@ -185,6 +187,7 @@ func applyEnvironment(cfg *Config) error {
 	}
 	setString("RIVERGATE_ENV", &cfg.Environment)
 	setString("HTTP_ADDR", &cfg.HTTPAddr)
+	setString("DASHBOARD_URL", &cfg.DashboardURL)
 	setString("WORKER_HEALTH_ADDR", &cfg.WorkerHealthAddr)
 	setString("LOG_LEVEL", &cfg.LogLevel)
 	setString("LOG_FORMAT", &cfg.LogFormat)
@@ -310,6 +313,9 @@ func validate(cfg Config) error {
 	if err := validateOIDC(cfg); err != nil {
 		return err
 	}
+	if err := validateDashboardURL(cfg); err != nil {
+		return err
+	}
 	if cfg.Database.Port < 1 || cfg.Database.Port > 65535 {
 		return errors.New("DATABASE_PORT must be between 1 and 65535")
 	}
@@ -377,6 +383,27 @@ func validateOIDC(cfg Config) error {
 	}
 	if redirect.Path != "/auth/oidc/callback" {
 		return errors.New("OIDC_REDIRECT_URL path must be /auth/oidc/callback")
+	}
+	return nil
+}
+
+func validateDashboardURL(cfg Config) error {
+	if cfg.DashboardURL == "" {
+		if cfg.OIDC.Enabled() {
+			return errors.New("DASHBOARD_URL must be configured when OIDC is enabled")
+		}
+		return nil
+	}
+	dashboard, err := url.Parse(cfg.DashboardURL)
+	if err != nil || dashboard.Host == "" || dashboard.User != nil || dashboard.RawQuery != "" || dashboard.Fragment != "" ||
+		(dashboard.Path != "" && dashboard.Path != "/") || !allowedOIDCScheme(dashboard, cfg.Environment) {
+		return errors.New("DASHBOARD_URL must be an absolute HTTP(S) origin; HTTP is limited to loopback in development")
+	}
+	if cfg.OIDC.Enabled() {
+		callback, err := url.Parse(cfg.OIDC.RedirectURL)
+		if err != nil || !strings.EqualFold(callback.Hostname(), dashboard.Hostname()) {
+			return errors.New("DASHBOARD_URL and OIDC_REDIRECT_URL must use the same hostname so the browser session cookie is available")
+		}
 	}
 	return nil
 }

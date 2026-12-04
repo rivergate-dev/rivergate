@@ -38,6 +38,7 @@ type AuthHandler struct {
 	secure       bool
 	callbackHost string
 	callbackPath string
+	dashboardURL string
 }
 
 func NewAuthHandler(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, cache Cache, root keyprovider.Provider) (*AuthHandler, error) {
@@ -49,7 +50,7 @@ func NewAuthHandler(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, 
 	if err != nil {
 		return nil, err
 	}
-	h := &AuthHandler{store: store, audit: auditStore, secure: cfg.Environment == "production"}
+	h := &AuthHandler{store: store, audit: auditStore, secure: cfg.Environment == "production", dashboardURL: cfg.DashboardURL}
 	if cfg.OIDC.Enabled() {
 		if cache == nil || root == nil {
 			return nil, errors.New("OIDC requires Redis and the root key provider")
@@ -100,6 +101,10 @@ func authResponseHeaders(next http.HandlerFunc) http.HandlerFunc {
 func (h *AuthHandler) login(w http.ResponseWriter, r *http.Request) {
 	if h.oidc == nil || h.flow == nil {
 		httpx.WriteError(w, r, http.StatusServiceUnavailable, "authentication_unavailable", "human sign-in is not configured")
+		return
+	}
+	if !strings.EqualFold(r.Host, h.callbackHost) {
+		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_origin", "start sign-in using the configured OIDC callback host")
 		return
 	}
 	binding, err := randomOpaque(32)
@@ -164,7 +169,11 @@ func (h *AuthHandler) callback(w http.ResponseWriter, r *http.Request) {
 		MaxAge: int(time.Until(session.ExpiresAt).Seconds()), HttpOnly: true, Secure: h.secure, SameSite: http.SameSiteLaxMode})
 	http.SetCookie(w, &http.Cookie{Name: csrfCookieName, Value: csrf, Path: "/", Expires: session.ExpiresAt,
 		MaxAge: int(time.Until(session.ExpiresAt).Seconds()), Secure: h.secure, SameSite: http.SameSiteLaxMode})
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	destination := h.dashboardURL
+	if destination == "" {
+		destination = "/"
+	}
+	http.Redirect(w, r, destination, http.StatusSeeOther)
 }
 
 func (h *AuthHandler) session(w http.ResponseWriter, r *http.Request) {

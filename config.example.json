@@ -1,6 +1,7 @@
 {
   "environment": "development",
   "http_addr": ":8080",
+  "dashboard_url": "http://127.0.0.1:5173",
   "worker_health_addr": ":8081",
   "log_level": "info",
   "log_format": "json",

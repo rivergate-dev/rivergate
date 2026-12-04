@@ -51,6 +51,7 @@ paths:
       summary: Start browser OIDC sign-in
       responses:
         '302': { description: Redirect to configured OIDC provider }
+        '400': { description: Sign-in host does not match the configured callback host }
         '503': { $ref: '#/components/responses/Unavailable' }
   /auth/oidc/callback:
     get:

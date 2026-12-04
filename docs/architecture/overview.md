@@ -1,10 +1,10 @@
 # Rivergate architecture overview
 
-**Status:** Phase 1 and Phase 3 core implementation and developer-reported verification are complete. Phase 2 includes the revised local-password-first, administrator-configured OIDC and bounded recovery implementation, but sign-off remains open pending manual smoke and independent review. Phase 4 API, CLI, SDK and auth-flow implementation is present; manual verification remains pending. Phase 5 checks were developer-reported passing; browser workflow review remains open. Phase 6 project-key rotation's checks were developer-reported passing on 2026-12-04, with manual recovery review open. New root/organization rewrap and scheduled static-secret replacement workflows, plus the dynamic PostgreSQL credential provider, need developer-run checks and manual operational review.
+**Status:** Use the [product roadmap](../product-roadmap.md) for current phase and verification status. Phase 2 security sign-off remains open pending a disposable bootstrap/OIDC smoke exercise and independent review. Phase 7 Operator implementation is present, with workload delivery and recovery exercises still open. Phase 8 THOTH implementation is present; automated and local verification remain pending.
 
 ## Product shape
 
-Rivergate is a modular Go monolith with a stateless HTTP API and a worker process. Both use the same internal packages and PostgreSQL schema. The React/TypeScript dashboard uses the public API for browser authentication, organization and resource workflows, secret/version operations, access management, key metadata, audit events and live health. The Go CLI and SDK are independent clients of the public versioned API. The worker runs signed audit checkpoints, project and hierarchy key rotation batches, static-secret replacement request scheduling, and dynamic credential expiry/revocation polls. The Kubernetes Operator is future work.
+Rivergate is a modular Go monolith with a stateless HTTP API and a worker process. Both use the same internal packages and PostgreSQL schema. The React/TypeScript dashboard uses the public API for browser authentication, organization and resource workflows, secret/version operations, access management, key metadata, audit events and live health. The Go CLI and SDK are independent clients of the public versioned API. The worker runs signed audit checkpoints, project and hierarchy key rotation batches, static-secret replacement request scheduling, and dynamic credential expiry/revocation polls. The Kubernetes Operator is a separately deployed API client for authorized workload secret delivery.
 
 PostgreSQL is the durable source of truth for tenant and identity metadata, encrypted secret versions, wrapped data keys, rotation job/schedule state, dynamic provider/lease state, and audit events. Redis currently supports dependency health and short-lived OIDC flow state; it does not deliver background jobs. Rotation and lease-expiry workers poll PostgreSQL directly; a general outbox and Redis Streams dispatcher remain later capabilities. Root key material is held by the configured key provider, never in PostgreSQL or Redis; provider connection configuration is encrypted with a DEK wrapped by the organization's KEK.
 
@@ -12,7 +12,7 @@ PostgreSQL is the durable source of truth for tenant and identity metadata, encr
 flowchart LR
   UI[React dashboard] -->|HTTPS /auth and /api/v1| API[Go API]
   CLI[CLI / Go SDK] -->|HTTPS /api/v1| API
-  OP[Kubernetes Operator future] -.-> API
+  OP[Kubernetes Operator] -.-> API
   API --> AUTH[Identity and policy]
   API --> SEC[Secrets and versioning]
   SEC --> CRYPTO[Crypto and key provider]
@@ -24,7 +24,7 @@ flowchart LR
   CRYPTO --> LOCAL[Local key provider]
 ```
 
-The Kubernetes Operator is a separately deployed API client. General Redis Streams delivery remains out of scope. Phase 8 adds OpenTelemetry HTTP, PostgreSQL, Redis and worker rotation instrumentation, Prometheus scraping, optional OTLP logs/metrics/traces and a native THOTH health/alert view. Historical storage, notifications and Operator reconciliation telemetry remain future work.
+The Kubernetes Operator is a separately deployed API client. General Redis Streams delivery remains out of scope. THOTH provides OpenTelemetry HTTP, PostgreSQL, Redis and worker rotation instrumentation, Prometheus scraping, optional OTLP logs/metrics/traces and a native health/alert view. Historical storage, notifications and Operator reconciliation telemetry remain future work.
 
 The current Rivergate-managed local provider uses an explicitly provisioned root-key file outside PostgreSQL, Redis and the process image. External KMS/HSM adapters are future providers and will add a separate trust boundary. Root key material is never persisted in either database. The hierarchy and approved local custody model are documented in [ADR-0003](../decisions/0003-key-custody-and-bootstrap.md), [ADR-0005](../decisions/0005-tenant-isolation.md), and [key lifecycle procedures](key-lifecycle.md).
 

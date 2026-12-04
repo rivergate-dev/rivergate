@@ -11,6 +11,19 @@ import (
 	"github.com/rivergate-dev/rivergate/internal/platform/httpx"
 )
 
+func (h *AuthHandler) oidcStatus(w http.ResponseWriter, r *http.Request) {
+	_, err := h.store.OIDCProviderMetadata(r.Context())
+	if errors.Is(err, ErrOIDCNotConfigured) {
+		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"configured": false})
+		return
+	}
+	if err != nil {
+		httpx.WriteError(w, r, http.StatusServiceUnavailable, "authentication_unavailable", "sign-in provider status is unavailable")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"configured": true})
+}
+
 func (h *AuthHandler) getOIDCProvider(w http.ResponseWriter, r *http.Request) {
 	session, ok := h.requireSystemAdmin(w, r, false)
 	if !ok {

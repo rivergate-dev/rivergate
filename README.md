@@ -41,6 +41,10 @@ The API supports organization, project, environment and secret lifecycle operati
 
 Phase 4 includes the served OpenAPI 3.1 contract, expiring personal API token lifecycle, bearer authentication for public API routes, a Go SDK and a Go CLI, plus local bootstrap, Keycloak OIDC configuration and identity mapping endpoints. Tokens are principal-bound and inherit current Rivergate policies. See the [API, SDK and CLI developer guide](docs/api/developer-guide.md) and [ADR-0009](docs/decisions/0009-personal-api-tokens.md). The CLI is built to `bin/rivergate` by `make build`. Manual verification is pending.
 
+## Phase 5 status: implementation present; manual verification pending
+
+The dashboard provides local bootstrap sign-in and forced password change, configured OIDC sign-in, organization and project/environment administration, secret metadata and version workflows, explicit secret reveal, membership and policy administration, key metadata, audit events, and live dependency health. Platform administrators configure OIDC and manage identity status and system-admin grants. Bounded recovery remains available only through the operator CLI. See the [Phase 5 dashboard smoke guide](docs/operations/phase-5-dashboard-smoke.md). Phase 2 security review and bootstrap/OIDC sign-off gates remain open.
+
 **Authentication flow:** `make bootstrap-admin` creates the initial local administrator and writes its one-time password to an owner-only file. Change the password at first login, configure Keycloak through the authenticated API, and explicitly grant system-admin access to a verified OIDC identity. After handoff, local password login is disabled except during out-of-band recovery (15-minute default, one-hour maximum). See [ADR-0008](docs/decisions/0008-human-authentication.md) and the [developer guide](docs/api/developer-guide.md).
 
 For a disposable local OIDC provider, use the [Keycloak testing runbook](docs/operations/local-oidc.md).

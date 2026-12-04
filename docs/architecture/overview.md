@@ -1,16 +1,16 @@
 # Rivergate architecture overview
 
-**Status:** Phase 1 and Phase 3 core implementation and developer-reported verification are complete. Phase 2 includes the revised local-password-first, administrator-configured OIDC and bounded recovery implementation, but sign-off remains open pending manual smoke and independent review. Phase 4 API, CLI, SDK and auth-flow implementation is present; manual verification remains pending. Phase 5 dashboard workflows have not started.
+**Status:** Phase 1 and Phase 3 core implementation and developer-reported verification are complete. Phase 2 includes the revised local-password-first, administrator-configured OIDC and bounded recovery implementation, but sign-off remains open pending manual smoke and independent review. Phase 4 API, CLI, SDK and auth-flow implementation is present; manual verification remains pending. Phase 5 dashboard implementation is present; manual workflow verification is pending.
 
 ## Product shape
 
-Rivergate is a modular Go monolith with a stateless HTTP API and a worker process. Both use the same internal packages and PostgreSQL schema. The React/TypeScript dashboard is currently a health and product-area shell. The Go CLI and SDK are independent clients of the public versioned API. The worker currently runs health checks and signed audit checkpoints; it does not process domain jobs. The Kubernetes Operator is future work.
+Rivergate is a modular Go monolith with a stateless HTTP API and a worker process. Both use the same internal packages and PostgreSQL schema. The React/TypeScript dashboard uses the public API for browser authentication, organization and resource workflows, secret/version operations, access management, key metadata, audit events and live health. The Go CLI and SDK are independent clients of the public versioned API. The worker currently runs health checks and signed audit checkpoints; it does not process domain jobs. The Kubernetes Operator is future work.
 
 PostgreSQL is the durable source of truth for tenant and identity metadata, encrypted secret versions, wrapped data keys, and audit events. Redis currently supports dependency health and short-lived OIDC flow state; it does not deliver background jobs. The durable outbox and job system is a later capability. Key-encryption keys are held by a configured key provider, never in PostgreSQL or Redis.
 
 ```mermaid
 flowchart LR
-  UI[React dashboard shell] -. HTTPS /api/v1; future workflows .-> API[Go API]
+  UI[React dashboard] -->|HTTPS /auth and /api/v1| API[Go API]
   CLI[CLI / Go SDK] -->|HTTPS /api/v1| API
   OP[Kubernetes Operator future] -.-> API
   API --> AUTH[Identity and policy]
@@ -24,7 +24,7 @@ flowchart LR
   CRYPTO --> LOCAL[Local key provider]
 ```
 
-Dashed client links represent planned dashboard and Operator API use. Job queues, Redis Streams, and OpenTelemetry are not part of the current runtime.
+The Operator link remains planned. Job queues, Redis Streams, and OpenTelemetry are not part of the current runtime.
 
 The current Rivergate-managed local provider uses an explicitly provisioned root-key file outside PostgreSQL, Redis and the process image. External KMS/HSM adapters are future providers and will add a separate trust boundary. Root key material is never persisted in either database. The hierarchy and approved local custody model are documented in [ADR-0003](../decisions/0003-key-custody-and-bootstrap.md), [ADR-0005](../decisions/0005-tenant-isolation.md), and [key lifecycle procedures](key-lifecycle.md).
 

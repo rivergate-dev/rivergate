@@ -120,6 +120,19 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /auth/oidc/status:
+    get:
+      tags: [Authentication]
+      operationId: getOIDCSignInStatus
+      security: []
+      summary: Check whether browser OIDC sign-in is configured
+      responses:
+        '200':
+          description: OIDC sign-in availability without provider credentials
+          content:
+            application/json:
+              schema: { type: object, required: [configured], properties: { configured: { type: boolean } } }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /auth/identities:
     get:
       tags: [Authentication]
@@ -201,7 +214,7 @@ paths:
           description: Active session identity
           content:
             application/json:
-              schema: { type: object, properties: { principal_id: { type: string }, email: { type: string }, name: { type: string }, expires_at: { type: string, format: date-time }, auth_method: { type: string, enum: [local, oidc] }, password_change_required: { type: boolean } } }
+              schema: { type: object, properties: { principal_id: { type: string }, email: { type: string }, name: { type: string }, expires_at: { type: string, format: date-time }, auth_method: { type: string, enum: [local, oidc] }, password_change_required: { type: boolean }, system_admin: { type: boolean } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
   /auth/logout:
     post:
@@ -368,6 +381,81 @@ paths:
       responses:
         '204': { description: Policy binding revoked }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/organizations/{organization}/keys:
+    parameters: [{ $ref: '#/components/parameters/Organization' }]
+    get:
+      tags: [Organizations]
+      operationId: listOrganizationKeyMetadata
+      summary: List non-secret key metadata for an organization
+      description: Requires organization key-management permission. Wrapped key bytes and plaintext key material are never returned.
+      responses:
+        '200':
+          description: Organization and project key metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        organization_id: { type: string }
+                        project_id: { type: string }
+                        type: { type: string, enum: [organization_kek, project_key] }
+                        version: { type: integer }
+                        status: { type: string, enum: [active, retained, revoked] }
+                        parent_key_id: { type: string }
+                        parent_key_version: { type: integer }
+                        created_at: { type: string, format: date-time }
+                        updated_at: { type: string, format: date-time }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/audit:
+    parameters: [{ $ref: '#/components/parameters/Organization' }]
+    get:
+      tags: [Organizations]
+      operationId: listOrganizationAuditEvents
+      summary: List security audit events for an organization
+      description: Requires organization audit-read permission. Each successful read is itself recorded in the system audit chain. No secret values are included.
+      parameters:
+        - name: before
+          in: query
+          schema: { type: integer, minimum: 1 }
+          description: Return events with a lower sequence number than this cursor.
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Audit events ordered newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        sequence: { type: integer }
+                        actor_type: { type: string }
+                        actor_id: { type: string }
+                        action: { type: string }
+                        resource_type: { type: string }
+                        resource_id: { type: string }
+                        outcome: { type: string }
+                        request_id: { type: string }
+                        occurred_at: { type: string, format: date-time }
+                        event_hash: { type: string }
+                  next_before: { type: integer }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/organizations/{organization}/projects:
     parameters: [{ $ref: '#/components/parameters/Organization' }]
     get:

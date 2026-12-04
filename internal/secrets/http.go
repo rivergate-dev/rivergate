@@ -49,6 +49,8 @@ func (h *Handler) Register(r chi.Router) {
 		api.With(h.authenticate(false)).Get("/organizations/{organization}/policies", h.listPolicyBindings)
 		api.With(h.authenticate(true)).Post("/organizations/{organization}/policies", h.grantPolicyBinding)
 		api.With(h.authenticate(true)).Delete("/organizations/{organization}/policies/{binding}", h.revokePolicyBinding)
+		api.With(h.authenticate(false)).Get("/organizations/{organization}/keys", h.listKeyMetadata)
+		api.With(h.authenticate(false)).Get("/organizations/{organization}/audit", h.listAuditEvents)
 		api.With(h.authenticate(false)).Get("/organizations/{organization}/projects/{project}/environments", h.listEnvironments)
 		api.With(h.authenticate(true)).Post("/organizations/{organization}/projects/{project}/environments", h.createEnvironment)
 		api.With(h.authenticate(false)).Get("/organizations/{organization}/projects/{project}/environments/{environment}", h.getEnvironment)

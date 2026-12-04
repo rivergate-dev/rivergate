@@ -1,6 +1,6 @@
 # Backend architecture
 
-**Status:** Phases 1–3 implementation and developer-reported verification complete. Phase 4 OpenAPI, personal API tokens, Go SDK/CLI, local password bootstrap, administrator-managed OIDC and bounded recovery are implemented; manual verification remains pending. Independent security review and OIDC/bootstrap smoke remain rollout gates.
+**Status:** Phases 1–3 implementation and developer-reported verification complete. Phase 4 OpenAPI, personal API tokens, Go SDK/CLI, local password bootstrap, administrator-managed OIDC and bounded recovery are implemented; manual verification remains pending. Phase 5 API-backed dashboard and platform administration are implemented; manual workflow verification remains pending. Independent security review and OIDC/bootstrap smoke remain rollout gates.
 
 ## Runtime topology
 
@@ -19,7 +19,7 @@ The foundation uses Go 1.27, [`chi` v5.4.0](https://github.com/go-chi/chi/releas
 - `dashboard/` initializes React, TypeScript, Vite, Tailwind, TanStack Query, React Router, shadcn/ui configuration, ESLint and Vitest.
 - CI runs Go tests/vet/build, dashboard lint/tests/build and Compose configuration validation.
 
-The developer reported successful Phase 2 unit/integration tests, lint, build, and Compose validation for the earlier implementation. Phase 2 includes audit append/read gate and signed checkpoints, cryptographic envelope/key hierarchy, local root provider, local password bootstrap, encrypted admin-configured OIDC, explicit identity/role mapping, bounded operator recovery, sessions/CSRF verifiers, tenant membership, and default-deny authorization. The revised auth path has not yet been manually verified. Phase 3 implements organization/project/environment lifecycle, secret versions and retrieval, scoped access policies, and audited soft deletion; developer-reported verification passed. Phase 4 adds a served OpenAPI document, principal-bound personal tokens, SDK, CLI, and auth lifecycle endpoints. See the [developer API guide](../api/developer-guide.md). Manual Phase 4 verification remains pending. Dashboard workflows, rotation, dynamic credentials, and retention/purge are later roadmap work. Independent security review and an end-to-end local-password-to-Keycloak smoke remain rollout gates.
+The developer reported successful Phase 2 unit/integration tests, lint, build, and Compose validation for the earlier implementation. Phase 2 includes audit append/read gate and signed checkpoints, cryptographic envelope/key hierarchy, local root provider, local password bootstrap, encrypted admin-configured OIDC, explicit identity/role mapping, bounded operator recovery, sessions/CSRF verifiers, tenant membership, and default-deny authorization. The revised auth path has not yet been manually verified. Phase 3 implements organization/project/environment lifecycle, secret versions and retrieval, scoped access policies, and audited soft deletion; developer-reported verification passed. Phase 4 adds a served OpenAPI document, principal-bound personal tokens, SDK, CLI, and auth lifecycle endpoints. See the [developer API guide](../api/developer-guide.md). Manual Phase 4 verification remains pending. Phase 5 provides API-backed dashboard workflows and platform administration; manual verification is pending. Rotation, dynamic credentials, and retention/purge are later roadmap work. Independent security review and an end-to-end local-password-to-Keycloak smoke remain rollout gates.
 
 ## Dependency direction
 
@@ -58,6 +58,8 @@ DELETE /api/v1/organizations/{org}/members/{principal}
 GET    /api/v1/organizations/{org}/policies?scope_type=...&scope_id=...
 POST   /api/v1/organizations/{org}/policies
 DELETE /api/v1/organizations/{org}/policies/{binding}
+GET    /api/v1/organizations/{org}/keys
+GET    /api/v1/organizations/{org}/audit?before=...&limit=...
 GET    /api/v1/organizations/{org}/projects
 POST   /api/v1/organizations/{org}/projects
 GET    /api/v1/organizations/{org}/projects/{project}

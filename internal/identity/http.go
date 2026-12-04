@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rivergate-dev/rivergate/internal/audit"
+	"github.com/rivergate-dev/rivergate/internal/authorization"
 	"github.com/rivergate-dev/rivergate/internal/config"
 	"github.com/rivergate-dev/rivergate/internal/keyprovider"
 	"github.com/rivergate-dev/rivergate/internal/platform/httpx"
@@ -63,6 +64,7 @@ func NewAuthHandler(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, 
 func (h *AuthHandler) Register(r chi.Router) {
 	r.Post("/auth/local/login", authResponseHeaders(h.localLogin))
 	r.Post("/auth/local/password", authResponseHeaders(h.changeLocalPassword))
+	r.Get("/auth/oidc/status", authResponseHeaders(h.oidcStatus))
 	r.Get("/auth/oidc/login", authResponseHeaders(h.login))
 	r.Get("/auth/oidc/callback", authResponseHeaders(h.callback))
 	r.Get("/auth/oidc/provider", authResponseHeaders(h.getOIDCProvider))
@@ -195,10 +197,16 @@ func (h *AuthHandler) session(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, http.StatusUnauthorized, "unauthenticated", "authentication required")
 		return
 	}
+	systemAdmin, err := h.store.AuthorizeSystem(r.Context(), session.PrincipalID, authorization.ManageIdentity)
+	if err != nil {
+		httpx.WriteError(w, r, http.StatusServiceUnavailable, "authentication_unavailable", "session details could not be read")
+		return
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"principal_id": session.PrincipalID, "email": session.Email,
 		"name": session.Name, "expires_at": session.ExpiresAt,
 		"auth_method": authMethod(session), "password_change_required": session.PasswordChangeRequired,
+		"system_admin": systemAdmin,
 	})
 }
 

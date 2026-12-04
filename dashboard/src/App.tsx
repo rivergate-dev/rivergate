@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { AccessPage } from "./pages/AccessPage";
@@ -19,7 +19,7 @@ export default function App() {
   const session = useQuery({ queryKey: ["session"], queryFn: getSession, retry: false, refetchOnWindowFocus: true });
   useEffect(() => {
     if (session.data !== null) return;
-    client.removeQueries({ predicate: (query) => query.queryKey[0] !== "session" });
+    client.removeQueries({ predicate: (query) => query.queryKey[0] !== "session" && query.queryKey[0] !== "oidc-status" });
   }, [client, session.data]);
   if (session.isPending) return <FullPageMessage title="Connecting to Rivergate" detail="Checking the current browser session." />;
   if (session.isError) return <FullPageMessage title="Rivergate is unavailable" detail={session.error instanceof APIError ? session.error.message : "The session could not be checked. Verify the API connection and try again."} onRetry={() => void session.refetch()} />;
@@ -56,7 +56,7 @@ function Dashboard({ session, onSignedOut }: { session: Session; onSignedOut: ()
     setSignOutError("");
     try {
       await request<void>("/auth/logout", "POST");
-      client.removeQueries({ predicate: (query) => query.queryKey[0] !== "session" });
+      client.removeQueries({ predicate: (query) => query.queryKey[0] !== "session" && query.queryKey[0] !== "oidc-status" });
       onSignedOut();
     } catch (error) {
       setSignOutError(error instanceof APIError ? error.message : "Sign-out could not be completed.");
@@ -162,7 +162,7 @@ function Overview({
         {createError && <p className="text-sm text-rose-200 sm:col-span-3" role="alert">{createError}</p>}
       </form>}
       {organization && <OrganizationDetails organization={organization} />}
-      {organizationsError && <p className="rounded-lg border border-rose-400/20 bg-rose-400/5 p-3 text-sm text-rose-200" role="alert">{organizationsError instanceof APIError ? organizationsError.message : "Organizations could not be loaded."}</p>}
+      {Boolean(organizationsError) && <p className="rounded-lg border border-rose-400/20 bg-rose-400/5 p-3 text-sm text-rose-200" role="alert">{organizationsError instanceof APIError ? organizationsError.message : "Organizations could not be loaded."}</p>}
     </section>
   );
 }

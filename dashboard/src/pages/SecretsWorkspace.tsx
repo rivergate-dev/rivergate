@@ -147,7 +147,7 @@ export function SecretsWorkspace({ organization }: { organization: Organization 
   });
   const secretItems = secrets.data?.pages.flatMap((page) => page.items) ?? [];
   const selectedSecret = secretItems.find((item) => item.id === selectedSecretID) ?? null;
-  const currentReveal = revealed?.organizationID === organization?.id && revealed.projectID === projectID && revealed.environmentID === environmentID && revealed.secretID === selectedSecretID ? revealed : null;
+  const currentReveal = revealed && revealed.organizationID === organization?.id && revealed.projectID === projectID && revealed.environmentID === environmentID && revealed.secretID === selectedSecretID ? revealed : null;
   const versions = useQuery({
     queryKey: ["secret-versions", organization?.id, projectID, environmentID, selectedSecretID],
     queryFn: () => request<{ items: Version[] }>(`${secretPath(organization!.id, projectID, environmentID, selectedSecretID)}/versions?limit=50`),

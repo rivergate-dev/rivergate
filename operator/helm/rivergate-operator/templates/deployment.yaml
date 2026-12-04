@@ -18,7 +18,7 @@ spec:
         app.kubernetes.io/name: {{ include "rivergate-operator.name" . }}
     spec:
       serviceAccountName: {{ include "rivergate-operator.serviceAccountName" . }}
-      automountServiceAccountToken: false
+      automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532

@@ -6,7 +6,7 @@ The Operator is an API client in the Rivergate repository. It does not connect t
 
 The chart pins the Rivergate API origin in the Deployment. Do not put an API URL in a `RivergateStore`: a user-controlled endpoint could capture the projected workload JWT. Each store contains only the Rivergate cluster ID configured by a Rivergate system administrator.
 
-The chart projects a short-lived ServiceAccount JWT with the configured Rivergate audience and disables the default ServiceAccount token mount. Rivergate validates the exact configured issuer and JWKS directly. TokenReview is not used. A system administrator maps the exact cluster, namespace, ServiceAccount name and UID to a machine principal. Add it to an organization with membership role `machine` (which grants no actions), then grant `secret_reader` only at the exact secret scope. Machine tokens are limited to secret metadata and value retrieval. Mapping or cluster disablement revokes active tokens.
+The chart mounts the ServiceAccount token used by controller-runtime for Kubernetes API access and separately projects a short-lived ServiceAccount JWT with the configured Rivergate audience. The Kubernetes token is constrained by the chart's namespace-scoped Role; it does not grant access to ServiceAccount objects or other namespaces. Rivergate validates the exact configured issuer and JWKS directly. TokenReview is not used. A system administrator maps the exact cluster, namespace, ServiceAccount name and UID to a machine principal. Add it to an organization with membership role `machine` (which grants no actions), then grant `secret_reader` only at the exact secret scope. Machine tokens are limited to secret metadata and value retrieval. Mapping or cluster disablement revokes active tokens.
 
 The Operator watches only the Helm release namespace. Create `RivergateStore`, `RivergateSecret`, and target workloads in that same namespace; cross-namespace delivery is not supported. Install the chart into a namespace whose members are allowed to request these secret deliveries. Its Role is namespace-scoped, does not list Secrets, and permits reads and writes needed for declared target Secrets. The operator refuses to replace an existing target without its own source-UID marker. CRD authors in the namespace can request delivery only within the machine principal's Rivergate policy scope; restrict create/update access to `RivergateSecret` accordingly.
 
@@ -59,7 +59,7 @@ helm template rivergate-operator operator/helm/rivergate-operator \
 ```sh
 go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.25
 export PATH="$(go env GOPATH)/bin:$PATH"
-export KUBEBUILDER_ASSETS="$(setup-envtest use 1.37.x! -p path)"
+export KUBEBUILDER_ASSETS="$(setup-envtest use '1.37.x!' -p path)"
 make test-operator-envtest
 ```
 

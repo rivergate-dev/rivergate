@@ -25,7 +25,6 @@ spec:
             spec:
               type: object
               required: [clusterID]
-              additionalProperties: false
               properties:
                 clusterID: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$' }
             status: { type: object }

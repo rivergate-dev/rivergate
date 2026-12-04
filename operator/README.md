@@ -83,4 +83,4 @@ kubectl auth can-i get secrets -n default --as=system:serviceaccount:rivergate-s
 
 Expected results are `yes`, `no`, and `no`. Check that the Operator cannot read `ServiceAccount` objects or write Secrets in another namespace. On chart upgrades, apply reviewed CRD schema changes from `operator/config/crd/bases/` before `helm upgrade`; Helm does not upgrade installed CRDs from a chart's `crds/` directory. Confirm existing `RivergateSecret` status and target values survive an Operator image upgrade and that reconciliation resumes afterward.
 
-Phase 7 stays in progress until the envtest and Kind exercises, rendered RBAC review, and upgrade/recovery checks have been run and their results recorded. Do not treat a successful build or API startup as completion of those exercises.
+Phase 7 stays in progress until the workload API integration test, Kind delivery smoke, rendered RBAC review, and upgrade/recovery checks have been run and their results recorded. Do not treat a successful build or API startup as completion of those exercises.

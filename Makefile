@@ -20,7 +20,7 @@ help:
 	  'make test              Run Go and dashboard unit tests' \
 	  'make test-operator     Run Kubernetes Operator unit tests' \
 	  'make test-operator-envtest  Run Operator API-server reconciliation/failure-recovery test' \
-	  'make test-integration  Run PostgreSQL, Redis, audit, key and identity integration tests' \
+	  'make test-integration  Run PostgreSQL, Redis, identity, workload, key and audit integration tests' \
 	  'make lint              Run Go vet and frontend lint' \
 	  'make build             Build Go services, CLI and dashboard'
 
@@ -87,7 +87,7 @@ test-integration:
 	DATABASE_USER=rivergate DATABASE_PASSWORD_FILE=$(CURDIR)/.dev/secrets/database_password \
 	DATABASE_SSLMODE=disable REDIS_ADDR=127.0.0.1:6379 \
 	REDIS_PASSWORD_FILE=$(CURDIR)/.dev/secrets/redis_password \
-	go test -tags=integration ./internal/platform/integration/...
+	go test -p 1 -tags=integration ./internal/platform/integration/... ./internal/identity/...
 
 lint:
 	go vet ./api/... ./cmd/... ./internal/... ./sdk/...

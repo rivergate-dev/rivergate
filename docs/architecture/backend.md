@@ -37,8 +37,7 @@ Recommended internal package responsibilities:
 
 - `identity`: login/OIDC, sessions, API tokens, machine identities, membership lookup.
 - `authorization`: normalized principal/resource/action checks, role bindings, policy evaluation and decision reason codes.
-- `organization`, `projects`, `environments`: tenant hierarchy and lifecycle invariants.
-- `secrets`: metadata and secret-value operations; depends on versioning, crypto, policy and audit interfaces.
+- `secrets`: the Phase 3 feature module for organization, project, environment, policy and secret use cases. It stays one Go package, grouped by resource in files, while the domain is small; extract a package only when a stable interface and independent ownership justify it.
 - `versioning`: immutable version allocation, current pointer and rollback-as-new-version semantics.
 - `crypto`: envelope format, AES-GCM, canonical AAD, format migrations, bounds and key interfaces.
 - `keymanagement`: KEK metadata and provider adapter; scheduled rotate/rewrap/revoke state machines.

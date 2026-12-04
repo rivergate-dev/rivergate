@@ -1,6 +1,6 @@
 # Database architecture
 
-**Status:** The current schema includes Phase 2–5 tables, project-key rotation jobs in migration `000010`, dynamic provider/lease metadata in `000011`, root/organization key rotation state/jobs in `000012`, and per-secret rotation schedules/requests in `000013`. The developer reported the migration and integration checks passing on 2026-12-04; manual rotation/schedule exercises remain open. Migration `000008_retire_legacy_bootstrap_token.sql` removes the obsolete one-time OIDC-claim bootstrap table. Migrations `000005_core_secrets.sql` and `000006_secret_access_policies.sql` implement tenant-scoped project, environment, secret, immutable encrypted-version tables, and resource-scoped access policies.
+**Status:** The current schema includes Phase 2–5 tables, project-key rotation jobs in migration `000010`, dynamic provider/lease metadata in `000011`, root/organization key rotation state/jobs in `000012`, per-secret rotation schedules/requests in `000013`, and Kubernetes workload identity trust/mappings/tokens in `000014`. Migration `000008_retire_legacy_bootstrap_token.sql` removes the obsolete one-time OIDC-claim bootstrap table. Migrations `000005_core_secrets.sql` and `000006_secret_access_policies.sql` implement tenant-scoped project, environment, secret, immutable encrypted-version tables, and resource-scoped access policies.
 
 ## Principles
 
@@ -14,23 +14,26 @@ The list separates schema already present in migrations from future design conce
 
 Migration `000005_core_secrets.sql` implements the Phase 3 `projects`, `environments`, `secrets`, and `secret_versions` tables. Migration `000006_secret_access_policies.sql` enables secret-scope policy bindings and enforces organization-unique environment and secret IDs. Tenant ownership is carried through composite keys/foreign keys; the current version pointer is a deferred composite foreign key so a new secret and its first version can be committed atomically with the audit event.
 
-Migration `000007_api_tokens.sql` implements principal-bound personal API tokens for Phase 4. The older conceptual `machine_identities` and `access_tokens` rows below describe a separate future machine credential model; they are not the Phase 4 user-token schema.
+Migration `000007_api_tokens.sql` implements principal-bound human personal API tokens for Phase 4. Migration `000014_kubernetes_workload_identity.sql` adds machine-kind principals, explicit Kubernetes issuer trust, exact workload identity mappings, and short-lived opaque workload token verifiers for Phase 7. The human API token and workload token records remain separate.
 
-Current migrations also create audit heads/events/checkpoints, key metadata, local bootstrap and recovery state, encrypted OIDC provider configuration, project and hierarchy key-rotation jobs, encrypted dynamic PostgreSQL provider configuration, lease metadata, hashed idempotency records, and static secret rotation policies/requests. Dynamic lease rows and static rotation requests contain no password or secret value. `teams`, independent machine identity/access token tables, generalized jobs/outbox events, additional credential-provider integrations, DEK-compromise re-encryption metadata and recovery catalog metadata remain future concepts.
+Current migrations also create audit heads/events/checkpoints, key metadata, local bootstrap and recovery state, encrypted OIDC provider configuration, project and hierarchy key-rotation jobs, encrypted dynamic PostgreSQL provider configuration, lease metadata, hashed idempotency records, and static secret rotation policies/requests. Dynamic lease rows and static rotation requests contain no password or secret value. `teams`, generalized jobs/outbox events, additional credential-provider integrations, DEK-compromise re-encryption metadata and recovery catalog metadata remain future concepts.
 
 | Table | Important columns and invariants |
 |---|---|
 | `organizations` | `organization_id`, unique `slug`, `display_name`, state, timestamps |
-| `identities` | exact unique `(issuer, subject)`, principal ID, mutable email/name claims, active/disabled state |
+| `identities` | exact unique `(issuer, subject)`, principal ID, `identity_type` (`human` or `machine`), mutable human display claims, active/disabled state |
 | `local_credentials` | bootstrap principal, Argon2id verifier with encoded parameters, `password_change_required`, changed/disabled timestamps; never plaintext or reversible password material |
 | `oidc_provider_configs` | singleton version, issuer, client ID, exact callback URL, encrypted client-secret envelope and wrapped per-config DEK; no plaintext client secret |
 | `local_bootstrap_state` | bootstrap principal, OIDC-admin handoff timestamp, recovery expiry/operator label; singleton setup state |
 | `local_login_limits` | hashed account/source buckets, attempt window and counter; no raw username or source address |
-| `organization_memberships` | `(organization_id,principal_id)` unique, role/status, tenant and identity FKs |
+| `organization_memberships` | `(organization_id,principal_id)` unique, role/status, tenant and identity FKs; machine role is association-only and grants no actions |
 | `system_role_bindings` | audited `system_admin` grant, first OIDC administrator explicitly handed off by the local bootstrap administrator; no secret-value permission |
 | `policy_bindings` | organization/project/environment/secret scoped principal role bindings; child resources inherit parent bindings; default-deny action policy |
 | `auth_sessions` | SHA-256 session and CSRF verifiers, identity, expiry and revocation; no raw browser token |
 | `api_tokens` | principal-bound token ID, SHA-256 verifier, name, expiry and revocation; raw bearer token is returned once and never stored |
+| `workload_clusters` | explicit cluster ID, exact issuer, HTTPS JWKS URL, single expected audience, active/disabled status and configuration version |
+| `workload_identity_mappings` | exact cluster, namespace, ServiceAccount name and UID mapped to one non-human principal; disablement revokes access |
+| `workload_access_tokens` | opaque five-minute token ID, SHA-256 verifier, mapping/principal, expiry/revocation; raw token is returned only after durable exchange audit and never stored |
 | `teams`, `team_memberships` | organization-scoped team identity and membership |
 | `projects` | `id`, `organization_id`, slug, state; `UNIQUE(organization_id,id)` and scoped slug uniqueness |
 | `environments` | `id`, org/project IDs, slug, policy settings; composite FK `(org,project)` |

@@ -141,7 +141,7 @@ paths:
       security:
         - BrowserSession: []
       responses:
-        '200': { description: Identity metadata and system administrator status }
+        '200': { description: Identity metadata including human or machine kind, exact subject and system administrator status }
         '403': { $ref: '#/components/responses/Forbidden' }
   /auth/identities/{principal}/system-admin:
     post:
@@ -293,6 +293,134 @@ paths:
       responses:
         '204': { description: Token revoked }
         '404': { $ref: '#/components/responses/NotFound' }
+  /auth/workload/token-exchange:
+    post:
+      tags: [Authentication]
+      operationId: exchangeKubernetesServiceAccountToken
+      security: []
+      summary: Exchange a projected Kubernetes ServiceAccount JWT for a five-minute Rivergate token
+      description: Rivergate validates the exact configured issuer, JWKS signature, audience, time bounds and Kubernetes workload identity. The exchange succeeds only for an active explicit mapping and is durably audited before the opaque token is returned. TokenReview is not used.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [cluster_id, service_account_token]
+              properties:
+                cluster_id: { type: string, minLength: 1, maxLength: 128 }
+                service_account_token: { type: string, writeOnly: true, maxLength: 16384 }
+      responses:
+        '200': { description: Opaque bearer token returned once; expires in five minutes }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /auth/workload/clusters:
+    get:
+      tags: [Authentication]
+      operationId: listKubernetesWorkloadTrust
+      security:
+        - BrowserSession: []
+      summary: List configured Kubernetes cluster issuer trust
+      responses:
+        '200': { description: Explicit issuer, JWKS URL, audience and status; system administrator only }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /auth/workload/clusters/{cluster}:
+    parameters:
+      - name: cluster
+        in: path
+        required: true
+        schema: { type: string, maxLength: 128 }
+      - $ref: '#/components/parameters/CSRFToken'
+    put:
+      tags: [Authentication]
+      operationId: configureKubernetesWorkloadTrust
+      security:
+        - BrowserSession: []
+      summary: Configure explicit issuer and JWKS trust for a Kubernetes cluster
+      description: HTTPS issuer and JWKS URLs only. Updating trust revokes previously issued workload tokens for that cluster.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [issuer, jwks_url, audience]
+              properties:
+                issuer: { type: string, format: uri, maxLength: 2048 }
+                jwks_url: { type: string, format: uri, maxLength: 2048 }
+                audience: { type: string, minLength: 1, maxLength: 512 }
+      responses:
+        '200': { description: Trust saved and audited }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Authentication]
+      operationId: disableKubernetesWorkloadTrust
+      security:
+        - BrowserSession: []
+      summary: Disable a cluster and reject its workload token exchanges
+      responses:
+        '204': { description: Trust disabled and issued tokens revoked }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /auth/workload/clusters/{cluster}/mappings:
+    parameters:
+      - name: cluster
+        in: path
+        required: true
+        schema: { type: string, maxLength: 128 }
+    get:
+      tags: [Authentication]
+      operationId: listKubernetesWorkloadMappings
+      security:
+        - BrowserSession: []
+      summary: List exact ServiceAccount identity mappings
+      responses:
+        '200': { description: Mappings and machine principal IDs; system administrator only }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Authentication]
+      operationId: mapKubernetesServiceAccount
+      security:
+        - BrowserSession: []
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      summary: Map an exact cluster namespace and ServiceAccount UID to a machine principal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [namespace, service_account_name, service_account_uid]
+              properties:
+                namespace: { type: string, maxLength: 253 }
+                service_account_name: { type: string, maxLength: 253 }
+                service_account_uid: { type: string, maxLength: 256 }
+      responses:
+        '201': { description: Mapping and non-human machine principal created; grant organization policy separately }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /auth/workload/clusters/{cluster}/mappings/{mapping}:
+    parameters:
+      - name: cluster
+        in: path
+        required: true
+        schema: { type: string, maxLength: 128 }
+      - name: mapping
+        in: path
+        required: true
+        schema: { type: string, maxLength: 128 }
+      - $ref: '#/components/parameters/CSRFToken'
+    delete:
+      tags: [Authentication]
+      operationId: disableKubernetesServiceAccountMapping
+      security:
+        - BrowserSession: []
+      summary: Disable a mapping and revoke its active Rivergate workload tokens
+      responses:
+        '204': { description: Mapping disabled and tokens revoked }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/v1/organizations:
     get:
       tags: [Organizations]
@@ -335,7 +463,17 @@ paths:
       tags: [Organizations]
       operationId: grantMember
       parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
-      requestBody: { $ref: '#/components/requestBodies/JSON' }
+      description: The machine role is membership-only and grants no actions. Machine identities must use this role and receive separate narrow scoped policies. Human identities cannot use the machine role.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [principal_id, role]
+              properties:
+                principal_id: { type: string }
+                role: { type: string, enum: [owner, admin, developer, secret_reader, auditor, operator, machine] }
       responses:
         '204': { description: Membership granted }
         '403': { $ref: '#/components/responses/Forbidden' }

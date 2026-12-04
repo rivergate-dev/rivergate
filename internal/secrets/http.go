@@ -113,6 +113,15 @@ func (h *Handler) authenticate(write bool) func(http.Handler) http.Handler {
 				httpx.WriteError(w, r, http.StatusUnauthorized, "unauthenticated", "authentication required")
 				return
 			}
+			if session.IdentityType == "machine" && !isMachineSecretValueRead(r) {
+				if err := h.identities.RecordWorkloadOperationDenied(r.Context(), session.PrincipalID,
+					httpx.RequestIDFromContext(r.Context())); err != nil {
+					httpx.WriteError(w, r, http.StatusServiceUnavailable, "audit_unavailable", "request could not be durably recorded")
+					return
+				}
+				httpx.WriteError(w, r, http.StatusForbidden, "forbidden", "workload credentials may only retrieve authorized secret values")
+				return
+			}
 			ctx := withRequestID(r.Context(), httpx.RequestIDFromContext(r.Context()))
 			ctx = contextWithPrincipal(ctx, session.PrincipalID)
 			if write && !bearer {
@@ -127,4 +136,14 @@ func (h *Handler) authenticate(write bool) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+func isMachineSecretValueRead(r *http.Request) bool {
+	if r.Method != http.MethodGet {
+		return false
+	}
+	parts := strings.Split(r.URL.Path, "/")
+	base := len(parts) >= 11 && parts[1] == "api" && parts[2] == "v1" && parts[3] == "organizations" &&
+		parts[5] == "projects" && parts[7] == "environments" && parts[9] == "secrets"
+	return base && ((len(parts) == 11) || (len(parts) == 12 && parts[11] == "value"))
 }

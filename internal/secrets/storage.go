@@ -183,7 +183,11 @@ func (s *Service) authorize(ctx context.Context, principalID, orgID string, scop
 
 func (s *Service) deny(ctx context.Context, orgID, principalID, action, resourceType, resourceID string) error {
 	requestID := requestIDFromContext(ctx)
-	err := s.audit.Append(ctx, audit.Event{Organization: orgID, ActorType: "human", ActorID: principalID,
+	actorType, typeErr := s.identities.PrincipalAuditActorType(ctx, principalID)
+	if typeErr != nil {
+		return ErrUnavailable
+	}
+	err := s.audit.Append(ctx, audit.Event{Organization: orgID, ActorType: actorType, ActorID: principalID,
 		Action: action, ResourceType: resourceType, ResourceID: resourceID,
 		Outcome: "denied", RequestID: requestID})
 	if err != nil {
@@ -193,7 +197,11 @@ func (s *Service) deny(ctx context.Context, orgID, principalID, action, resource
 }
 
 func (s *Service) record(ctx context.Context, orgID, principalID, action, resourceType, resourceID, outcome string) error {
-	err := s.audit.Append(ctx, audit.Event{Organization: orgID, ActorType: "human", ActorID: principalID,
+	actorType, typeErr := s.identities.PrincipalAuditActorType(ctx, principalID)
+	if typeErr != nil {
+		return ErrUnavailable
+	}
+	err := s.audit.Append(ctx, audit.Event{Organization: orgID, ActorType: actorType, ActorID: principalID,
 		Action: action, ResourceType: resourceType, ResourceID: resourceID, Outcome: outcome, RequestID: requestIDFromContext(ctx)})
 	if err != nil {
 		return ErrUnavailable
@@ -254,11 +262,15 @@ func validSecretType(value string) bool {
 func validMemberRole(role authorization.Role) bool {
 	switch role {
 	case authorization.Owner, authorization.Admin, authorization.Developer, authorization.SecretReader,
-		authorization.Auditor, authorization.Operator:
+		authorization.Auditor, authorization.Operator, authorization.Machine:
 		return true
 	default:
 		return false
 	}
+}
+
+func validPolicyRole(role authorization.Role) bool {
+	return validMemberRole(role) && role != authorization.Machine
 }
 
 func validComponent(value string) bool { return componentPattern.MatchString(value) }

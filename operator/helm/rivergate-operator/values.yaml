@@ -1,0 +1,24 @@
+image:
+  repository: rivergate-operator
+  tag: dev
+  pullPolicy: IfNotPresent
+
+replicaCount: 1
+serviceAccount:
+  create: true
+  name: ""
+
+rivergate:
+  serverURL: https://rivergate.example.com
+
+workloadIdentity:
+  audience: rivergate
+  tokenExpirationSeconds: 3600
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi

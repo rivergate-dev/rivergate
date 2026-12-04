@@ -130,21 +130,43 @@ func (s *Store) RevokeAPIToken(ctx context.Context, principalID, tokenID, reques
 }
 
 func (s *Store) LookupAPIToken(ctx context.Context, raw string) (Session, error) {
+	if strings.HasPrefix(raw, workloadTokenPrefix) {
+		return s.lookupWorkloadToken(ctx, raw)
+	}
 	if !strings.HasPrefix(raw, apiTokenPrefix) || !validOpaque(strings.TrimPrefix(raw, apiTokenPrefix)) {
 		return Session{}, ErrUnauthenticated
 	}
 	digest := sha256.Sum256([]byte(raw))
 	var session Session
 	var status string
-	err := s.pool.QueryRow(ctx, `SELECT i.principal_id, i.issuer, i.subject, i.email, i.display_name,
+	err := s.pool.QueryRow(ctx, `SELECT i.principal_id, i.identity_type, i.issuer, i.subject, i.email, i.display_name,
 		t.expires_at, i.status FROM api_tokens t JOIN identities i USING (principal_id)
 		LEFT JOIN local_credentials c USING (principal_id)
 		LEFT JOIN local_bootstrap_state bs ON bs.principal_id=c.principal_id
 		WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND t.expires_at > now()
 		AND (c.principal_id IS NULL OR (NOT c.password_change_required AND
 			(NOT c.login_disabled OR bs.recovery_active_until > now())))`, digest[:]).Scan(
-		&session.PrincipalID, &session.Issuer, &session.Subject, &session.Email, &session.Name,
+		&session.PrincipalID, &session.IdentityType, &session.Issuer, &session.Subject, &session.Email, &session.Name,
 		&session.ExpiresAt, &status)
+	if err != nil || status != "active" {
+		return Session{}, ErrUnauthenticated
+	}
+	return session, nil
+}
+
+func (s *Store) lookupWorkloadToken(ctx context.Context, raw string) (Session, error) {
+	if !validOpaque(strings.TrimPrefix(raw, workloadTokenPrefix)) {
+		return Session{}, ErrUnauthenticated
+	}
+	digest := sha256.Sum256([]byte(raw))
+	var session Session
+	var status string
+	err := s.pool.QueryRow(ctx, `SELECT i.principal_id,i.identity_type,i.issuer,i.subject,i.email,i.display_name,t.expires_at,i.status
+		FROM workload_access_tokens t JOIN workload_identity_mappings m USING(mapping_id)
+		JOIN workload_clusters c USING(cluster_id) JOIN identities i USING(principal_id)
+		WHERE t.token_hash=$1 AND t.revoked_at IS NULL AND t.expires_at>now()
+		AND m.status='active' AND c.status='active' AND i.status='active' AND i.identity_type='machine'`, digest[:]).Scan(
+		&session.PrincipalID, &session.IdentityType, &session.Issuer, &session.Subject, &session.Email, &session.Name, &session.ExpiresAt, &status)
 	if err != nil || status != "active" {
 		return Session{}, ErrUnauthenticated
 	}

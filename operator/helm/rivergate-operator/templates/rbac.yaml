@@ -1,0 +1,29 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "rivergate-operator.name" . }}
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: ["rivergate.io"]
+    resources: ["rivergatestores", "rivergatesecrets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["rivergate.io"]
+    resources: ["rivergatesecrets/status"]
+    verbs: ["get", "patch", "update"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "rivergate-operator.name" . }}
+  namespace: {{ .Release.Namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "rivergate-operator.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "rivergate-operator.name" . }}

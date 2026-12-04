@@ -246,7 +246,7 @@ func (s *Service) ListPolicyBindings(ctx context.Context, principalID, orgID, sc
 
 func (s *Service) GrantPolicyBinding(ctx context.Context, principalID, orgID, memberID, scopeType, scopeID, role, requestID string) (identity.PolicyBinding, error) {
 	scope := authorization.ScopeType(scopeType)
-	if !validScopedPolicyScope(scope) || memberID == "" || scopeID == "" || !validMemberRole(authorization.Role(role)) {
+	if !validScopedPolicyScope(scope) || memberID == "" || scopeID == "" || !validPolicyRole(authorization.Role(role)) {
 		return identity.PolicyBinding{}, ErrInvalid
 	}
 	if err := s.authorize(ctx, principalID, orgID, authorization.Organization, orgID, authorization.ManagePolicy, "policy.binding.grant"); err != nil {

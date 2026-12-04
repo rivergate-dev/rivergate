@@ -25,6 +25,7 @@ var ErrUnauthenticated = errors.New("authentication required")
 
 type Session struct {
 	PrincipalID            string
+	IdentityType           string
 	Issuer                 string
 	Subject                string
 	Email                  string
@@ -36,6 +37,32 @@ type Session struct {
 type Store struct {
 	pool  *pgxpool.Pool
 	audit *audit.PostgresStore
+}
+
+// PrincipalAuditActorType preserves the machine-versus-human distinction in
+// security audit records. Unknown identities fail closed at read call sites.
+func (s *Store) PrincipalAuditActorType(ctx context.Context, principalID string) (string, error) {
+	var identityType string
+	if err := s.pool.QueryRow(ctx, `SELECT identity_type FROM identities WHERE principal_id=$1 AND status='active'`, principalID).Scan(&identityType); err != nil {
+		return "", errors.New("read principal identity type")
+	}
+	switch identityType {
+	case "human":
+		return "human", nil
+	case "machine":
+		return "workload", nil
+	default:
+		return "", errors.New("principal identity type is invalid")
+	}
+}
+
+func (s *Store) RecordWorkloadOperationDenied(ctx context.Context, principalID, requestID string) error {
+	if principalID == "" || requestID == "" {
+		return errors.New("invalid workload denial audit request")
+	}
+	return s.audit.Append(ctx, audit.Event{Organization: SystemOrganization, ActorType: "workload", ActorID: principalID,
+		Action: "workload.operation.denied", ResourceType: "operator-api", ResourceID: "outside-secret-read",
+		Outcome: "denied", RequestID: requestID})
 }
 
 func NewStore(pool *pgxpool.Pool, auditStore *audit.PostgresStore) (*Store, error) {
@@ -73,10 +100,11 @@ func (s *Store) CreateSession(ctx context.Context, identity Identity, requestID 
 	}
 	defer tx.Rollback(context.Background())
 	var status string
-	err = tx.QueryRow(ctx, `INSERT INTO identities (principal_id, issuer, subject, email, email_verified, display_name)
-		VALUES ($1,$2,$3,$4,$5,$6)
+	err = tx.QueryRow(ctx, `INSERT INTO identities (principal_id, issuer, subject, email, email_verified, display_name,identity_type)
+		VALUES ($1,$2,$3,$4,$5,$6,'human')
 		ON CONFLICT (issuer, subject) DO UPDATE SET email = EXCLUDED.email,
 			email_verified = EXCLUDED.email_verified, display_name = EXCLUDED.display_name, updated_at = now()
+		WHERE identities.identity_type='human'
 		RETURNING principal_id, status`, principalID, identity.Issuer, identity.Subject, identity.Email,
 		identity.EmailVerified, identity.Name).Scan(&principalID, &status)
 	if err != nil || status != "active" {

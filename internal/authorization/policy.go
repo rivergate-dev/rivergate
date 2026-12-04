@@ -23,7 +23,10 @@ const (
 	SecretReader Role = "secret_reader"
 	Auditor      Role = "auditor"
 	Operator     Role = "operator"
-	SystemAdmin  Role = "system_admin"
+	// Machine is an organization-membership marker only. It intentionally grants
+	// no action; machine principals need separate scoped policy bindings.
+	Machine     Role = "machine"
+	SystemAdmin Role = "system_admin"
 )
 
 const (

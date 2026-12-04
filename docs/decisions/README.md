@@ -10,7 +10,7 @@ These records track Phase 0 decisions and remaining design details. The product 
 | [0004](0004-durable-jobs-and-redis.md) | PostgreSQL outbox/job state with Redis Streams delivery | Proposed |
 | [0005](0005-tenant-isolation.md) | organization KEK, project key, per-version DEK; tenant-scoped SQL | Accepted |
 | [0006](0006-audit-integrity.md) | append-only PostgreSQL audit, hash chain, separate signing keys, signed checkpoints, fail-closed reads | Accepted; retention and export operations remain open |
-| [0007](0007-operator-identity.md) | short-lived Kubernetes workload identity and explicit Secret sync | Proposed; API trust contract approval before implementation |
+| [0007](0007-operator-identity.md) | projected Kubernetes JWT with direct issuer/JWKS validation and five-minute opaque Rivergate token exchange | Accepted; API/Operator implementation in progress; manual verification pending |
 | [0008](0008-human-authentication.md) | local password bootstrap followed by administrator-configured Keycloak OIDC; explicit Rivergate identity/role mapping; disable normal local login after OIDC-admin handoff and allow only explicitly activated, time-limited recovery (15m default, 1h maximum) | Accepted; implementation present, manual verification and independent review pending |
 | [0009](0009-personal-api-tokens.md) | principal-bound personal API tokens for CLI and SDK | Accepted for Phase 4; independent machine identities/scopes deferred |
 | [0010](0010-project-key-rotation-jobs.md) | durable, batched project-key rotation that rewraps per-version DEKs and retains historical keys | Accepted; automated checks developer-reported passing on 2026-12-04, manual recovery review pending |

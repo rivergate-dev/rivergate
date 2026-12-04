@@ -39,7 +39,7 @@ func (s *Store) CreateOrganization(ctx context.Context, actorID, organizationID,
 	defer tx.Rollback(context.Background())
 	var isSystemAdmin bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM system_role_bindings b JOIN identities i USING (principal_id)
-		WHERE b.principal_id = $1 AND b.role = 'system_admin' AND i.status = 'active')`, actorID).Scan(&isSystemAdmin); err != nil || !isSystemAdmin {
+		WHERE b.principal_id = $1 AND b.role = 'system_admin' AND i.status = 'active' AND i.identity_type='human')`, actorID).Scan(&isSystemAdmin); err != nil || !isSystemAdmin {
 		return errors.New("organization creation is not authorized")
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO organizations (organization_id, slug, display_name) VALUES ($1,$2,$3)`,
@@ -93,8 +93,12 @@ func (s *Store) GrantOrganizationRole(ctx context.Context, actorID, principalID,
 		return errors.New("organization membership change is not authorized")
 	}
 	var targetActive bool
-	if err := tx.QueryRow(ctx, `SELECT status = 'active' FROM identities WHERE principal_id = $1`, principalID).Scan(&targetActive); err != nil || !targetActive {
+	var targetIdentityType string
+	if err := tx.QueryRow(ctx, `SELECT status = 'active', identity_type FROM identities WHERE principal_id = $1`, principalID).Scan(&targetActive, &targetIdentityType); err != nil || !targetActive {
 		return errors.New("target identity is unavailable")
+	}
+	if (targetIdentityType == "machine") != (role == authorization.Machine) {
+		return errors.New("machine identities require membership-only role and human identities cannot receive it")
 	}
 	var targetRole authorization.Role
 	err = tx.QueryRow(ctx, `SELECT role FROM organization_memberships WHERE organization_id = $1
@@ -113,18 +117,25 @@ func (s *Store) GrantOrganizationRole(ctx context.Context, actorID, principalID,
 		SET role = EXCLUDED.role, status = 'active'`, organizationID, principalID, string(role)); err != nil {
 		return errors.New("write organization membership")
 	}
-	if _, err := tx.Exec(ctx, `UPDATE policy_bindings SET status = 'revoked'
-		WHERE organization_id = $1 AND principal_id = $2 AND scope_type = 'organization' AND scope_id = $1 AND status = 'active'`,
-		organizationID, principalID); err != nil {
-		return errors.New("replace organization policy binding")
+	policyRevocationQuery := `UPDATE policy_bindings SET status = 'revoked'
+		WHERE organization_id = $1 AND principal_id = $2 AND status = 'active'
+		AND scope_type = 'organization' AND scope_id = $1`
+	if role == authorization.Machine {
+		policyRevocationQuery = `UPDATE policy_bindings SET status = 'revoked'
+			WHERE organization_id = $1 AND principal_id = $2 AND status = 'active'`
 	}
-	bindingID := requestID + "-binding"
-	if _, err := tx.Exec(ctx, `INSERT INTO policy_bindings
-		(binding_id, organization_id, principal_id, scope_type, scope_id, role)
-		VALUES ($1,$2,$3,'organization',$2,$4)
-		ON CONFLICT (organization_id, principal_id, scope_type, scope_id, role)
-		DO UPDATE SET status = 'active'`, bindingID, organizationID, principalID, string(role)); err != nil {
-		return errors.New("write organization policy binding")
+	if _, err := tx.Exec(ctx, policyRevocationQuery, organizationID, principalID); err != nil {
+		return errors.New("revoke prior policy bindings")
+	}
+	if role != authorization.Machine {
+		bindingID := requestID + "-binding"
+		if _, err := tx.Exec(ctx, `INSERT INTO policy_bindings
+			(binding_id, organization_id, principal_id, scope_type, scope_id, role)
+			VALUES ($1,$2,$3,'organization',$2,$4)
+			ON CONFLICT (organization_id, principal_id, scope_type, scope_id, role)
+			DO UPDATE SET status = 'active'`, bindingID, organizationID, principalID, string(role)); err != nil {
+			return errors.New("write organization policy binding")
+		}
 	}
 	if err := s.audit.AppendInTransaction(ctx, tx, audit.Event{
 		Organization: organizationID, ActorType: "human", ActorID: actorID,
@@ -201,6 +212,13 @@ func (s *Store) RevokeOrganizationMembership(ctx context.Context, actorID, princ
 
 func (s *Store) Authorize(ctx context.Context, principalID, organizationID string,
 	scope authorization.ScopeType, scopeID string, action authorization.Action) (bool, error) {
+	var identityType string
+	if err := s.pool.QueryRow(ctx, `SELECT identity_type FROM identities WHERE principal_id=$1 AND status='active'`, principalID).Scan(&identityType); err != nil {
+		return false, errors.New("read authorization principal")
+	}
+	if identityType == "machine" && action != authorization.ReadMetadata && action != authorization.ReadValue {
+		return false, nil
+	}
 	return authorizeUsing(ctx, s.pool, principalID, organizationID, scope, scopeID, action)
 }
 
@@ -258,7 +276,7 @@ func (s *Store) GrantPolicyBinding(ctx context.Context, actorID, principalID, or
 	scope authorization.ScopeType, scopeID string, role authorization.Role, requestID string) (PolicyBinding, error) {
 	if actorID == "" || principalID == "" || !tenantIDPattern.MatchString(organizationID) ||
 		!validScopedPolicyScope(scope) || !tenantIDPattern.MatchString(scopeID) ||
-		!validTenantRole(role) || requestID == "" {
+		!validPolicyRole(role) || requestID == "" {
 		return PolicyBinding{}, errors.New("invalid policy binding request")
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
@@ -361,7 +379,7 @@ func (s *Store) AuthorizeSystem(ctx context.Context, principalID string, action 
 	}
 	var allowed bool
 	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM system_role_bindings b JOIN identities i USING (principal_id)
-		WHERE b.principal_id = $1 AND b.role = 'system_admin' AND i.status = 'active')`, principalID).Scan(&allowed)
+		WHERE b.principal_id = $1 AND b.role = 'system_admin' AND i.status = 'active' AND i.identity_type='human')`, principalID).Scan(&allowed)
 	if err != nil {
 		return false, errors.New("read system authorization")
 	}
@@ -371,9 +389,13 @@ func (s *Store) AuthorizeSystem(ctx context.Context, principalID string, action 
 func validTenantRole(role authorization.Role) bool {
 	switch role {
 	case authorization.Owner, authorization.Admin, authorization.Developer, authorization.SecretReader,
-		authorization.Auditor, authorization.Operator:
+		authorization.Auditor, authorization.Operator, authorization.Machine:
 		return true
 	default:
 		return false
 	}
+}
+
+func validPolicyRole(role authorization.Role) bool {
+	return validTenantRole(role) && role != authorization.Machine
 }

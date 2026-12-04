@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -24,6 +25,94 @@ type Client struct {
 }
 
 type Option func(*Client)
+
+type WorkloadToken struct {
+	AccessToken string    `json:"access_token"`
+	TokenType   string    `json:"token_type"`
+	ExpiresAt   time.Time `json:"expires_at"`
+	ExpiresIn   int       `json:"expires_in"`
+}
+
+// ExchangeWorkloadToken exchanges a projected Kubernetes ServiceAccount JWT
+// with an explicitly trusted Rivergate cluster. The returned opaque token is
+// valid for five minutes and must be kept in memory only.
+func ExchangeWorkloadToken(ctx context.Context, baseURL, clusterID, projectedJWT string, client *http.Client) (WorkloadToken, error) {
+	parsed, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" ||
+		(parsed.Scheme != "https" && parsed.Scheme != "http") || (parsed.Path != "" && parsed.Path != "/") {
+		return WorkloadToken{}, errors.New("Rivergate base URL must be an HTTP(S) origin without credentials or a path")
+	}
+	if parsed.Scheme == "http" && !isLoopbackHost(parsed.Hostname()) {
+		return WorkloadToken{}, errors.New("workload JWTs may only be sent over HTTPS outside localhost")
+	}
+	if clusterID == "" || len(clusterID) > 128 || projectedJWT == "" || len(projectedJWT) > 16*1024 {
+		return WorkloadToken{}, errors.New("workload token exchange request is invalid")
+	}
+	body, err := json.Marshal(map[string]string{"cluster_id": clusterID, "service_account_token": projectedJWT})
+	if err != nil {
+		return WorkloadToken{}, errors.New("encode workload token exchange request")
+	}
+	defer clear(body)
+	target := parsed.ResolveReference(&url.URL{Path: "/auth/workload/token-exchange"})
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), bytes.NewReader(body))
+	if err != nil {
+		return WorkloadToken{}, errors.New("create workload token exchange request")
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("Cache-Control", "no-store")
+	if client == nil {
+		client = &http.Client{Timeout: 15 * time.Second}
+	}
+	clientWithoutRedirects := *client
+	clientWithoutRedirects.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	response, err := clientWithoutRedirects.Do(request)
+	if err != nil {
+		return WorkloadToken{}, errors.New("Rivergate workload token exchange is unavailable")
+	}
+	defer response.Body.Close()
+	responseBytes, err := io.ReadAll(io.LimitReader(response.Body, 64*1024+1))
+	if err != nil || len(responseBytes) > 64*1024 {
+		clear(responseBytes)
+		return WorkloadToken{}, errors.New("Rivergate workload token exchange response is invalid")
+	}
+	defer clear(responseBytes)
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		var envelope apiErrorEnvelope
+		if json.Unmarshal(responseBytes, &envelope) == nil && envelope.Error.Code != "" {
+			envelope.Error.StatusCode = response.StatusCode
+			envelope.Error.RetryAfter = parseRetryAfter(response.Header.Get("Retry-After"), time.Now())
+			return WorkloadToken{}, &envelope.Error
+		}
+		return WorkloadToken{}, &APIError{StatusCode: response.StatusCode,
+			RetryAfter: parseRetryAfter(response.Header.Get("Retry-After"), time.Now())}
+	}
+	var token WorkloadToken
+	if json.Unmarshal(responseBytes, &token) != nil || token.AccessToken == "" || token.TokenType != "Bearer" ||
+		token.ExpiresIn < 1 || token.ExpiresIn > 300 || token.ExpiresAt.IsZero() {
+		return WorkloadToken{}, errors.New("Rivergate workload token exchange response is invalid")
+	}
+	return token, nil
+}
+
+func parseRetryAfter(value string, now time.Time) time.Duration {
+	if seconds, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64); err == nil && seconds > 0 {
+		if seconds > int64((24*time.Hour)/time.Second) {
+			return 24 * time.Hour
+		}
+		return time.Duration(seconds) * time.Second
+	}
+	if deadline, err := http.ParseTime(value); err == nil && deadline.After(now) {
+		delay := deadline.Sub(now)
+		if delay > 24*time.Hour {
+			return 24 * time.Hour
+		}
+		return delay
+	}
+	return 0
+}
 
 func WithHTTPClient(client *http.Client) Option {
 	return func(c *Client) {
@@ -67,9 +156,10 @@ func isLoopbackHost(host string) bool {
 
 type APIError struct {
 	StatusCode int
-	Code       string `json:"code"`
-	Message    string `json:"message"`
-	RequestID  string `json:"request_id"`
+	RetryAfter time.Duration `json:"-"`
+	Code       string        `json:"code"`
+	Message    string        `json:"message"`
+	RequestID  string        `json:"request_id"`
 }
 
 func (e *APIError) Error() string {
@@ -132,9 +222,10 @@ func (c *Client) Do(ctx context.Context, method, path string, body, output any) 
 		var envelope apiErrorEnvelope
 		if json.Unmarshal(data, &envelope) == nil {
 			envelope.Error.StatusCode = response.StatusCode
+			envelope.Error.RetryAfter = parseRetryAfter(response.Header.Get("Retry-After"), time.Now())
 			return &envelope.Error
 		}
-		return &APIError{StatusCode: response.StatusCode}
+		return &APIError{StatusCode: response.StatusCode, RetryAfter: parseRetryAfter(response.Header.Get("Retry-After"), time.Now())}
 	}
 	if output == nil || response.StatusCode == http.StatusNoContent || len(data) == 0 {
 		return nil
@@ -256,6 +347,12 @@ func (c *Client) GetSecretValue(ctx context.Context, organization, project, envi
 	}
 	err := c.Do(ctx, http.MethodGet, path, nil, &result)
 	return result.Value, err
+}
+
+func (c *Client) GetSecret(ctx context.Context, organization, project, environment, secret string) (Secret, error) {
+	var result Secret
+	err := c.Do(ctx, http.MethodGet, secretBasePath(organization, project, environment, secret), nil, &result)
+	return result, err
 }
 
 func (c *Client) CreateSecret(ctx context.Context, organization, project, environment string, input SecretInput) (Secret, error) {

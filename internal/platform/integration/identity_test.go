@@ -58,6 +58,7 @@ func TestOIDCSessionsAndTenantAuthorization(t *testing.T) {
 	}
 	org := "tenant-" + suffix
 	secondPrincipalID := ""
+	machinePrincipalID := "machine-" + suffix
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cleanupCancel()
@@ -70,6 +71,7 @@ func TestOIDCSessionsAndTenantAuthorization(t *testing.T) {
 		if secondPrincipalID != "" {
 			_, _ = db.Exec(cleanupCtx, `DELETE FROM identities WHERE principal_id = $1`, secondPrincipalID)
 		}
+		_, _ = db.Exec(cleanupCtx, `DELETE FROM identities WHERE principal_id = $1`, machinePrincipalID)
 		_, _ = db.Exec(cleanupCtx, `DELETE FROM identities WHERE principal_id = $1`, first.PrincipalID)
 	})
 	if _, err := db.Exec(ctx, `INSERT INTO system_role_bindings (principal_id, role, granted_by)
@@ -91,6 +93,27 @@ func TestOIDCSessionsAndTenantAuthorization(t *testing.T) {
 	if err := store.GrantOrganizationRole(ctx, systemAdminID, second.PrincipalID, org,
 		authorization.Developer, "identity-member-grant-"+suffix); err != nil {
 		t.Fatalf("grant developer membership: %v", err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO identities (principal_id,issuer,subject,identity_type)
+		VALUES ($1,$2,$3,'machine')`, machinePrincipalID, "urn:rivergate:test:"+suffix, "machine-subject-"+suffix); err != nil {
+		t.Fatalf("create machine principal fixture: %v", err)
+	}
+	if err := store.GrantOrganizationRole(ctx, systemAdminID, machinePrincipalID, org,
+		authorization.Machine, "identity-machine-member-grant-"+suffix); err != nil {
+		t.Fatalf("grant machine membership: %v", err)
+	}
+	allowed, err := store.Authorize(ctx, machinePrincipalID, org, authorization.Organization, org, authorization.ReadMetadata)
+	if err != nil || allowed {
+		t.Fatalf("machine membership alone must grant no policy access: allowed=%v err=%v", allowed, err)
+	}
+	var machineOrgBindings int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM policy_bindings
+		WHERE organization_id=$1 AND principal_id=$2 AND scope_type='organization' AND status='active'`, org, machinePrincipalID).Scan(&machineOrgBindings); err != nil || machineOrgBindings != 0 {
+		t.Fatalf("machine membership must not create an organization policy binding: count=%d err=%v", machineOrgBindings, err)
+	}
+	if err := store.GrantOrganizationRole(ctx, systemAdminID, machinePrincipalID, org,
+		authorization.SecretReader, "identity-machine-broad-role-"+suffix); err == nil {
+		t.Fatal("machine principal must reject a broad organization role")
 	}
 	allowed, err := store.Authorize(ctx, second.PrincipalID, org, authorization.Organization, org, authorization.ReadMetadata)
 	if err != nil || !allowed {

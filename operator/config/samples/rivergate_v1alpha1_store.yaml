@@ -1,0 +1,7 @@
+apiVersion: rivergate.io/v1alpha1
+kind: RivergateStore
+metadata:
+  name: rivergate
+  namespace: application
+spec:
+  clusterID: production-cluster

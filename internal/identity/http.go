@@ -24,7 +24,7 @@ const (
 	sessionCookieName = "rivergate_session"
 	flowCookieName    = "rivergate_oidc_binding"
 	csrfCookieName    = "rivergate_csrf"
-	maxAuthBody       = 16 * 1024
+	maxAuthBody       = 20 * 1024
 )
 
 type Cache interface {
@@ -77,6 +77,13 @@ func (h *AuthHandler) Register(r chi.Router) {
 	r.Get("/auth/tokens", authResponseHeaders(h.listAPITokens))
 	r.Post("/auth/tokens", authResponseHeaders(h.createAPIToken))
 	r.Delete("/auth/tokens/{token}", authResponseHeaders(h.revokeAPIToken))
+	r.Post("/auth/workload/token-exchange", authResponseHeaders(h.exchangeWorkloadToken))
+	r.Get("/auth/workload/clusters", authResponseHeaders(h.listWorkloadClusters))
+	r.Put("/auth/workload/clusters/{cluster}", authResponseHeaders(h.saveWorkloadCluster))
+	r.Delete("/auth/workload/clusters/{cluster}", authResponseHeaders(h.disableWorkloadCluster))
+	r.Get("/auth/workload/clusters/{cluster}/mappings", authResponseHeaders(h.listWorkloadMappings))
+	r.Post("/auth/workload/clusters/{cluster}/mappings", authResponseHeaders(h.saveWorkloadMapping))
+	r.Delete("/auth/workload/clusters/{cluster}/mappings/{mapping}", authResponseHeaders(h.disableWorkloadMapping))
 }
 
 func authResponseHeaders(next http.HandlerFunc) http.HandlerFunc {

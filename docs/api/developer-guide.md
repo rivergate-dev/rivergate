@@ -114,3 +114,25 @@ The generic `request` command accepts GET, POST, PUT and DELETE, and prints JSON
 - `503 service_unavailable`: a dependency or durable operation is unavailable. A secret value is not returned when the read audit cannot commit.
 
 All API tokens use the same underlying identity and authorization checks as browser sessions. Removing an organization membership or policy takes effect for the token on its next request.
+
+## Kubernetes workload identity (Phase 7)
+
+The initial operator trust mode uses a projected Kubernetes ServiceAccount JWT with the configured Rivergate audience. A Rivergate system administrator configures each cluster explicitly through `PUT /auth/workload/clusters/{cluster}` with its exact issuer, HTTPS JWKS URL and audience. Rivergate verifies the JWT signature, issuer, audience and time claims directly; it does not call Kubernetes TokenReview.
+
+Create a mapping with `POST /auth/workload/clusters/{cluster}/mappings` using the exact namespace, ServiceAccount name and ServiceAccount UID. The response includes a machine `principal_id`. Add it to an organization with membership role `machine`; this membership grants no permission by itself. Then grant a narrow `secret_reader` policy at the required secret scope. Do not give machine identities broad organization roles. Machine identities cannot become system administrators, and workload bearer tokens can only read metadata or values allowed by their scoped Rivergate policies.
+
+For example, after mapping the ServiceAccount, an organization administrator grants membership:
+
+```json
+{"principal_id":"MACHINE_PRINCIPAL_ID","role":"machine"}
+```
+
+Then create a policy at the exact secret scope:
+
+```json
+{"principal_id":"MACHINE_PRINCIPAL_ID","scope_type":"secret","scope_id":"SECRET_ID","role":"secret_reader"}
+```
+
+The organization membership endpoint is `POST /api/v1/organizations/{organization}/members`; the scoped policy endpoint is `POST /api/v1/organizations/{organization}/policies`. Machine principals cannot receive organization-wide policy bindings.
+
+The operator exchanges its projected JWT at `POST /auth/workload/token-exchange`. Rivergate returns an opaque bearer token valid for five minutes only after the exchange audit commits. The token is kept in operator memory, stored at Rivergate only as a verifier and lifecycle metadata, and revoked when its cluster trust or ServiceAccount mapping is disabled or changed. Never put either token in CRDs, Kubernetes Secret targets, status, events or logs. The value delivered to a Kubernetes Secret is visible to authorized cluster and node principals; enable Kubernetes encryption at rest and restrict namespace RBAC.

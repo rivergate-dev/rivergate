@@ -1,6 +1,6 @@
 # Kubernetes Operator architecture
 
-**Status:** Phase 0 proposal. Operator implementation is a separate milestone and must use Kubebuilder v4/controller-runtime, not a handwritten controller loop.
+**Status:** Phase 7 implementation in progress. The initial workload trust contract is accepted in [ADR-0007](../decisions/0007-operator-identity.md). Implementation must use Kubebuilder v4/controller-runtime, not a handwritten controller loop.
 
 ## Boundary and responsibilities
 
@@ -8,8 +8,7 @@ The operator is an API client. It authenticates Kubernetes workloads to Rivergat
 
 ## Initial API refinement
 
-- `RivergateStore` (namespaced) defines server URL, trust configuration, auth method and local service account reference. It contains no access token or secret value.
-- `ClusterRivergateStore` is optional and cluster-scoped. Cluster-scoped references must be explicitly allowed by namespace policy; do not let arbitrary namespaces bind to a privileged store.
+- `RivergateStore` (namespaced) references an explicitly configured cluster ID. The Rivergate API origin is pinned in the operator deployment configuration, never supplied by a user-controlled CRD, so a workload JWT cannot be redirected to an attacker-controlled endpoint. The resource contains no access token, JWT, secret value or private key. Initial support is namespaced only; cluster-scoped stores and cross-namespace references are deferred.
 - `RivergateSecret` names a store, organization/project/environment/secret path or stable secret ID, refresh interval, target Secret name/type, allowed key mapping, and creation/deletion policy.
 - Status contains observed generation, sync condition, last successful sync time, source version identifier, retry-after/error category and sanitized message. It never contains values, tokens, full provider responses or secret-derived hashes.
 
@@ -17,22 +16,24 @@ Validate API schema for path syntax, durations, key mapping, size and mutually e
 
 ## Workload identity
 
-Use projected short-lived Kubernetes ServiceAccount tokens with an explicit audience. Rivergate verifies issuer, signature, audience, expiry and namespace/service-account identity against configured cluster trust, or uses a configured TokenReview integration where direct verification is not available. Bind the resulting machine identity to explicit organization/project/environment/path permissions. Do not accept a long-lived bearer token embedded in CR spec. Store-level auth supports issuer/CA references without embedding private key material.
+The accepted initial contract uses a projected short-lived Kubernetes ServiceAccount JWT with an explicit Rivergate audience. Rivergate directly validates its signature against an administrator-configured issuer/JWKS trust, including exact issuer and audience, expiry/not-before, and workload subject. The exact trusted cluster, namespace and ServiceAccount UID/name maps to an explicitly provisioned Rivergate machine principal. The principal joins an organization with the membership-only `machine` role, which grants no actions. A human administrator then grants only the required scoped policy, preferably at the exact secret. Claims and CRD fields cannot grant or expand scope. The chart projects the token for the controller ServiceAccount and disables the default API-audience token mount.
+
+After validation, Rivergate exchanges the projected JWT for a revocable five-minute opaque Rivergate bearer token. The operator keeps that token in memory and refreshes it from a still-valid projected JWT. CRDs, logs, events, status and Kubernetes Secrets must not contain the JWT or Rivergate token. TokenReview is deferred from the initial trust mode because it requires reviewer credentials and Rivergate-to-cluster connectivity; it must not be a silent fallback. These trust details are the accepted initial contract and must be preserved by implementation.
 
 ## Reconciliation flow
 
 1. Resolve store and referenced ServiceAccount; validate scope and current generation.
-2. Obtain a short-lived projected token; exchange it for short-lived Rivergate authorization or use it directly if the API supports that contract.
+2. Obtain a short-lived projected ServiceAccount JWT and exchange it for a short-lived Rivergate authorization token under the approved ADR-0007 trust contract.
 3. Fetch only the specified authorized secret value through the public API with strict timeout, response cap and no shared cache.
 4. Create/update target Kubernetes Secret using a narrow field mapping. Record source version and success time only in status. On unchanged version, avoid unnecessary writes and workload rollouts.
-5. On API failure, preserve last-known-good target according to configured policy, set a sanitized condition, use bounded exponential backoff, and honor API rate limits/Retry-After.
+5. On API failure, preserve last-known-good target, set a sanitized condition, use bounded exponential backoff, and honor API rate limits/Retry-After. Revoking Rivergate authorization prevents future reads but does not erase a value already delivered into Kubernetes; operators must delete the target under their incident or revocation procedure.
 6. On deletion, apply explicit policy: retain target, delete target if controller-owned, or orphan. Owner references are used only for same-namespace owned resources; cross-namespace references are prohibited.
 
 Kubernetes Secrets necessarily contain plaintext at the API layer. Require customers to enable Kubernetes encryption at rest, limit etcd and API access, use namespace-scoped RBAC, and protect node access. No design can conceal the delivered value from a sufficiently privileged cluster administrator.
 
 ## RBAC and controller safety
 
-Grant read access only to Rivergate CRs and referenced ServiceAccounts; write only target Secrets and owned status/finalizers. Do not grant broad read of all Secrets. Separate cluster-scoped permissions behind an opt-in role/chart setting. Avoid logging Kubernetes Secret objects or diffs. Work queues are rate-limited; reconciliation is idempotent, cancellation-aware and bounded. Do not trigger rollouts unless configured and source version changed.
+The chart watches only its release namespace. Its namespaced Role permits get/create/update/patch/delete for Kubernetes Secrets in that namespace but does not list them; reconciliation directly reads only a declared target, refuses to overwrite a Secret without its own source-UID marker, and writes no cross-namespace target. Install into a dedicated namespace whose Secret contents are accessible only to the intended workloads and operator. The controller does not read other ServiceAccounts or request TokenReview. Avoid logging Kubernetes Secret objects or diffs. Work queues use controller-runtime retry limiting; reconciliation is idempotent, cancellation-aware and bounded. Do not trigger rollouts unless configured and source version changed.
 
 ## Packaging and tests
 

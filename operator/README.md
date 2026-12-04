@@ -1,0 +1,55 @@
+# Rivergate Kubernetes Operator
+
+The Operator is an API client in the Rivergate repository. It does not connect to PostgreSQL or Redis, does not implement authorization locally, and never places source values or credentials in custom resources or status. Initial resources are namespaced `RivergateStore` and `RivergateSecret`; cluster-scoped stores and cross-namespace delivery are deferred.
+
+## Trust and permissions
+
+The chart pins the Rivergate API origin in the Deployment. Do not put an API URL in a `RivergateStore`: a user-controlled endpoint could capture the projected workload JWT. Each store contains only the Rivergate cluster ID configured by a Rivergate system administrator.
+
+The chart projects a short-lived ServiceAccount JWT with the configured Rivergate audience and disables the default ServiceAccount token mount. Rivergate validates the exact configured issuer and JWKS directly. TokenReview is not used. A system administrator maps the exact cluster, namespace, ServiceAccount name and UID to a machine principal. Add it to an organization with membership role `machine` (which grants no actions), then grant `secret_reader` only at the exact secret scope. Machine tokens are limited to secret metadata and value retrieval. Mapping or cluster disablement revokes active tokens.
+
+Install the chart into a dedicated namespace. Its Role is namespace-scoped, does not list Secrets, and permits reads and writes needed for declared target Secrets. The operator refuses to replace an existing target without its own source-UID marker. CRD authors in the namespace can request delivery only within the machine principal's Rivergate policy scope; restrict create/update access to `RivergateSecret` accordingly.
+
+If Rivergate access is later revoked or unavailable, the Operator preserves the last successfully delivered target value. Disabling a mapping prevents future exchanges but does not erase copies already delivered to Kubernetes. Delete the `RivergateSecret` with `deletionPolicy: Delete`, or remove the target Secret through your incident/revocation procedure, when the delivered value must be removed.
+
+The Rivergate API origin, issuer, JWKS endpoint and audience are configuration inputs that must be protected. The server fetches JWKS only over HTTPS, does not follow redirects, caps responses, caches signing keys for five minutes, and fails closed on invalid, expired, wrongly scoped or unverifiable tokens. Workload token responses are opaque, stored at Rivergate only as SHA-256 verifiers, and valid for five minutes. Exchange events commit to the durable audit store before a token is returned. Secret-value reads keep ADR-0006's fail-closed audit behavior.
+
+Kubernetes Secret payload is plaintext to sufficiently privileged Kubernetes and node principals. Enable Kubernetes encryption at rest and use least-privilege cluster and namespace access.
+
+## Setup sequence
+
+1. Configure workload issuer trust in Rivergate as a system administrator with `PUT /auth/workload/clusters/{cluster}`. Supply the cluster's exact issuer URL, HTTPS JWKS endpoint and the audience used by the chart.
+2. Install the chart into a dedicated namespace. The chart creates a ServiceAccount named `rivergate-operator` by default and projects the configured audience. Set the pinned Rivergate origin and image in Helm values.
+3. Read the ServiceAccount UID from the Kubernetes API and create the Rivergate workload mapping for the exact namespace/name/UID. Save the returned machine `principal_id`.
+4. Add that principal to the organization with membership role `machine`, then grant `secret_reader` at the exact secret scope through the policy API. Machine identities cannot receive organization-wide policy bindings.
+5. Apply a `RivergateStore` containing the cluster ID and a `RivergateSecret` referencing the exact secret and target key. The Operator refreshes the value on the requested interval (default five minutes; allowed range 30 seconds to 24 hours).
+
+Example Helm install (replace values with the deployment's reviewed configuration):
+
+```sh
+helm upgrade --install rivergate-operator ./operator/helm/rivergate-operator \
+  --namespace rivergate-sync --create-namespace \
+  --set rivergate.serverURL=https://rivergate.example.com \
+  --set workloadIdentity.audience=rivergate \
+  --set image.repository=registry.example.com/rivergate-operator \
+  --set image.tag=0.1.0
+```
+
+See `config/samples/` for namespaced custom resources. `Retain` is the default deletion policy. `Delete` removes a target only when it still carries the matching source UID marker. Status includes only generation, last successful sync time, source version and sanitized conditions.
+
+## Build and manual verification
+
+The Operator is a nested Go module so Kubernetes controller dependencies stay isolated from the Rivergate API module. From the repository root, the dependency and local verification commands are:
+
+```sh
+make tidy
+make test
+make lint
+make build
+helm lint operator/helm/rivergate-operator
+helm template rivergate-operator operator/helm/rivergate-operator \
+  --namespace rivergate-sync \
+  --set rivergate.serverURL=https://rivergate.example.com
+```
+
+The remaining Phase 7 verification gate includes controller-runtime envtest, Kind reconciliation, chart/RBAC review, upgrade and failure-recovery exercises. Do not treat a successful build or API startup as completion of those exercises.

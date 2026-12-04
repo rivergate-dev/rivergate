@@ -316,9 +316,13 @@ func (s *Service) ReadVersion(ctx context.Context, principalID, orgID, projectID
 	if err != nil {
 		return "", ErrUnavailable
 	}
+	actorType, err := s.identities.PrincipalAuditActorType(ctx, principalID)
+	if err != nil {
+		return "", ErrUnavailable
+	}
 	var plaintext []byte
 	plaintext, err = auditService.ReadSecret(ctx, audit.Event{
-		Organization: orgID, ActorType: "human", ActorID: principalID, Action: "secret.read",
+		Organization: orgID, ActorType: actorType, ActorID: principalID, Action: "secret.read",
 		ResourceType: "secret-version", ResourceID: stored.VersionID, Outcome: "success", RequestID: requestID,
 	}, func(ctx context.Context) ([]byte, error) {
 		var value []byte

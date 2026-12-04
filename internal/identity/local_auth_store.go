@@ -32,6 +32,7 @@ type LocalLoginCandidate struct {
 
 type IdentitySummary struct {
 	PrincipalID string    `json:"principal_id"`
+	Type        string    `json:"type"`
 	Issuer      string    `json:"issuer"`
 	Subject     string    `json:"subject"`
 	Email       string    `json:"email"`
@@ -398,11 +399,12 @@ func (s *Store) GrantSystemAdministrator(ctx context.Context, actorID, principal
 		return errors.New("serialize system administrator grant")
 	}
 	var actorIsAdmin bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM system_role_bindings WHERE principal_id=$1 AND role='system_admin')`, actorID).Scan(&actorIsAdmin); err != nil || !actorIsAdmin {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM system_role_bindings b JOIN identities i USING(principal_id)
+		WHERE b.principal_id=$1 AND b.role='system_admin' AND i.identity_type='human' AND i.status='active')`, actorID).Scan(&actorIsAdmin); err != nil || !actorIsAdmin {
 		return errors.New("system administrator grant is not authorized")
 	}
-	var targetIssuer, targetStatus string
-	if err := tx.QueryRow(ctx, `SELECT issuer,status FROM identities WHERE principal_id=$1 FOR UPDATE`, principalID).Scan(&targetIssuer, &targetStatus); err != nil || targetStatus != "active" || targetIssuer == localIssuer {
+	var targetIssuer, targetStatus, targetType string
+	if err := tx.QueryRow(ctx, `SELECT issuer,status,identity_type FROM identities WHERE principal_id=$1 FOR UPDATE`, principalID).Scan(&targetIssuer, &targetStatus, &targetType); err != nil || targetStatus != "active" || targetIssuer == localIssuer || targetType != "human" {
 		return errors.New("target OIDC identity is unavailable")
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO system_role_bindings (principal_id,role,granted_by)
@@ -461,11 +463,11 @@ func (s *Store) SetOIDCIdentityStatus(ctx context.Context, actorID, principalID,
 	}
 	var actorAdmin bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM system_role_bindings b JOIN identities i USING (principal_id)
-		WHERE b.principal_id=$1 AND b.role='system_admin' AND i.status='active')`, actorID).Scan(&actorAdmin); err != nil || !actorAdmin {
+		WHERE b.principal_id=$1 AND b.role='system_admin' AND i.status='active' AND i.identity_type='human')`, actorID).Scan(&actorAdmin); err != nil || !actorAdmin {
 		return errors.New("identity status change is not authorized")
 	}
-	var issuer, currentStatus string
-	if err := tx.QueryRow(ctx, `SELECT issuer,status FROM identities WHERE principal_id=$1 FOR UPDATE`, principalID).Scan(&issuer, &currentStatus); err != nil || issuer == localIssuer {
+	var issuer, currentStatus, identityType string
+	if err := tx.QueryRow(ctx, `SELECT issuer,status,identity_type FROM identities WHERE principal_id=$1 FOR UPDATE`, principalID).Scan(&issuer, &currentStatus, &identityType); err != nil || issuer == localIssuer || identityType != "human" {
 		return errors.New("target OIDC identity is unavailable")
 	}
 	if status == "disabled" && currentStatus != "disabled" {
@@ -516,10 +518,11 @@ func (s *Store) ListIdentities(ctx context.Context, actorID, requestID string) (
 	}
 	defer tx.Rollback(context.Background())
 	var admin bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM system_role_bindings WHERE principal_id=$1 AND role='system_admin')`, actorID).Scan(&admin); err != nil || !admin {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM system_role_bindings b JOIN identities i USING(principal_id)
+		WHERE b.principal_id=$1 AND b.role='system_admin' AND i.identity_type='human' AND i.status='active')`, actorID).Scan(&admin); err != nil || !admin {
 		return nil, errors.New("identity listing is not authorized")
 	}
-	rows, err := tx.Query(ctx, `SELECT i.principal_id,i.issuer,i.subject,i.email,i.display_name,i.status,i.created_at,
+	rows, err := tx.Query(ctx, `SELECT i.principal_id,i.identity_type,i.issuer,i.subject,i.email,i.display_name,i.status,i.created_at,
 		EXISTS (SELECT 1 FROM system_role_bindings b WHERE b.principal_id=i.principal_id AND b.role='system_admin')
 		FROM identities i ORDER BY i.created_at,i.principal_id LIMIT 500`)
 	if err != nil {
@@ -528,7 +531,7 @@ func (s *Store) ListIdentities(ctx context.Context, actorID, requestID string) (
 	items := make([]IdentitySummary, 0)
 	for rows.Next() {
 		var item IdentitySummary
-		if err := rows.Scan(&item.PrincipalID, &item.Issuer, &item.Subject, &item.Email, &item.Name, &item.Status, &item.CreatedAt, &item.SystemAdmin); err != nil {
+		if err := rows.Scan(&item.PrincipalID, &item.Type, &item.Issuer, &item.Subject, &item.Email, &item.Name, &item.Status, &item.CreatedAt, &item.SystemAdmin); err != nil {
 			rows.Close()
 			return nil, errors.New("read identity records")
 		}

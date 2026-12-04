@@ -21,6 +21,8 @@ All resource routes use `/api/v1` and accept either an active OIDC browser sessi
 
 Organization policy managers are organization owners and admins. Organization membership roles remain managed through the members routes. Scoped policy roles apply at the named scope and inherit down the resource tree: project bindings apply to its environments and secrets; environment bindings apply to its secrets; secret bindings apply only to that secret. Policy evaluation is default-deny and tenant-scoped. There is no policy binding for a different organization through these routes.
 
+Kubernetes machine principals must join with the membership-only `machine` role, which grants no actions and cannot create an organization-wide policy binding. Grant their read access through a scoped `secret_reader` policy, preferably on the individual secret.
+
 ## Projects, environments, and secrets
 
 | Method and path | Permission | Behavior |

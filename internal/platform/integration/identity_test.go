@@ -115,7 +115,7 @@ func TestOIDCSessionsAndTenantAuthorization(t *testing.T) {
 		authorization.SecretReader, "identity-machine-broad-role-"+suffix); err == nil {
 		t.Fatal("machine principal must reject a broad organization role")
 	}
-	allowed, err := store.Authorize(ctx, second.PrincipalID, org, authorization.Organization, org, authorization.ReadMetadata)
+	allowed, err = store.Authorize(ctx, second.PrincipalID, org, authorization.Organization, org, authorization.ReadMetadata)
 	if err != nil || !allowed {
 		t.Fatalf("developer metadata access: allowed=%v err=%v", allowed, err)
 	}

@@ -1,4 +1,4 @@
-.PHONY: help dev-init root-keygen root-key-rotate audit-keygen bootstrap-admin recovery-activate recovery-deactivate up down logs migrate tidy test test-go test-operator test-frontend test-integration lint build clean
+.PHONY: help dev-init root-keygen root-key-rotate audit-keygen bootstrap-admin recovery-activate recovery-deactivate up down logs migrate tidy test test-go test-operator test-operator-envtest test-frontend test-integration lint build clean
 
 GOCACHE ?= $(CURDIR)/.cache/go-build
 OPERATOR_ID ?= local-operator
@@ -19,6 +19,7 @@ help:
 	  'make tidy              Tidy the root and Kubernetes Operator Go modules' \
 	  'make test              Run Go and dashboard unit tests' \
 	  'make test-operator     Run Kubernetes Operator unit tests' \
+	  'make test-operator-envtest  Run Operator API-server reconciliation/failure-recovery test' \
 	  'make test-integration  Run PostgreSQL, Redis, audit, key and identity integration tests' \
 	  'make lint              Run Go vet and frontend lint' \
 	  'make build             Build Go services, CLI and dashboard'
@@ -70,6 +71,10 @@ test-go:
 
 test-operator:
 	cd operator && go test ./...
+
+test-operator-envtest:
+	@test -n "$(KUBEBUILDER_ASSETS)" || { echo 'Set KUBEBUILDER_ASSETS to the envtest control-plane binaries directory'; exit 2; }
+	cd operator && KUBEBUILDER_ASSETS="$(KUBEBUILDER_ASSETS)" go test ./internal/controller -run TestReconcileWithAPIServerAndRecoverFromRivergateFailure -count=1
 
 test-frontend:
 	cd dashboard && npm test -- --run

@@ -32,12 +32,12 @@ import (
 	rivergate "github.com/rivergate-dev/rivergate/sdk/go/rivergate"
 )
 
-const targetFinalizer = "rivergate.io/secret-target-cleanup"
+const targetFinalizer = "rivergate.dev/secret-target-cleanup"
 
 const (
-	annotationManagedBy = "rivergate.io/managed-by"
-	annotationSourceUID = "rivergate.io/source-uid"
-	annotationVersion   = "rivergate.io/source-version"
+	annotationManagedBy = "rivergate.dev/managed-by"
+	annotationSourceUID = "rivergate.dev/source-uid"
+	annotationVersion   = "rivergate.dev/source-version"
 	managedByValue      = "rivergate-operator"
 )
 

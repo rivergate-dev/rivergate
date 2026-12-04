@@ -1,6 +1,6 @@
 # Observability architecture
 
-**Status:** Phase 8 implementation is in place; automated and operational verification is pending. THOTH is the operational telemetry surface inside the Rivergate product. It is not a replacement for the durable security audit store.
+**Status:** Phase 8 implementation is in place. The developer reported automated tests, integration tests, lint, build and Compose configuration validation passing on 2026-12-04; local operational smoke remains pending. THOTH is the operational telemetry surface inside the Rivergate product. It is not a replacement for the durable security audit store.
 
 ## Signals and integrations
 

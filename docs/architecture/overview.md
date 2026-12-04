@@ -1,6 +1,6 @@
 # Rivergate architecture overview
 
-**Status:** Use the [product roadmap](../product-roadmap.md) for current phase and verification status. Phase 2 security sign-off remains open pending a disposable bootstrap/OIDC smoke exercise and independent review. Phase 7 Operator implementation is present, with workload delivery and recovery exercises still open. Phase 8 THOTH implementation is present; automated and local verification remain pending.
+**Status:** Use the [product roadmap](../product-roadmap.md) for current phase and verification status. Phase 2 security sign-off remains open pending a disposable bootstrap/OIDC smoke exercise and independent review. Phase 7 Operator implementation is present, with live workload delivery and recovery exercises still open. Phase 8 automated checks were developer-reported passing on 2026-12-04; local telemetry smoke remains pending.
 
 ## Product shape
 

@@ -6,7 +6,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-var GroupVersion = schema.GroupVersion{Group: "rivergate.io", Version: "v1alpha1"}
+var GroupVersion = schema.GroupVersion{Group: "rivergate.dev", Version: "v1alpha1"}
 
 var SchemeBuilder = runtime.NewSchemeBuilder(func(scheme *runtime.Scheme) error {
 	scheme.AddKnownTypes(GroupVersion, &RivergateStore{}, &RivergateStoreList{}, &RivergateSecret{}, &RivergateSecretList{})

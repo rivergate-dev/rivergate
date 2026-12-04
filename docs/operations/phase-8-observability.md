@@ -1,6 +1,6 @@
 # Phase 8: THOTH observability
 
-**Status:** Implementation is ready for automated and local verification. Do not mark the phase verified until the commands and manual checks below pass.
+**Status:** The developer reported the automated test, integration, lint, build and Compose configuration checks passing on 2026-12-04. The local Compose telemetry and dashboard checks below remain to be run before marking Phase 8 operationally verified.
 
 ## Signals provided
 

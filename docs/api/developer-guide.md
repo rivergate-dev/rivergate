@@ -104,7 +104,7 @@ cat secret-request.json | ./bin/rivergate request --body-file - POST \
   /api/v1/organizations/ORG_ID/projects/PROJECT_ID/environments/ENV_ID/secrets
 ```
 
-The generic `request` command accepts GET, POST, PUT and DELETE, and prints JSON responses to stdout. Treat output from explicit secret value reads as sensitive.
+The current CLI includes convenience commands for authentication status, organization/project/environment listing, secret listing and explicit secret retrieval. It does not yet provide dedicated subcommands for every create/update/rollback/admin operation. The generic `request` command accepts GET, POST, PUT and DELETE for the public API routes and prints JSON responses to stdout. Treat output from explicit secret value reads as sensitive.
 
 ## Authentication and access errors
 

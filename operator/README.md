@@ -2,6 +2,8 @@
 
 The Operator is an API client in the Rivergate repository. It does not connect to PostgreSQL or Redis, does not implement authorization locally, and never places source values or credentials in custom resources or status. Initial resources are namespaced `RivergateStore` and `RivergateSecret`; cluster-scoped stores and cross-namespace delivery are deferred.
 
+The custom resource API group is `rivergate.dev/v1alpha1`. Changing the API group is a breaking Kubernetes API change: existing custom resources are not transferred by a Helm upgrade. Export existing `RivergateStore` and `RivergateSecret` manifests before upgrading, update their `apiVersion` to `rivergate.dev/v1alpha1`, install the new CRDs, reapply the resources, and verify reconciliation before removing any old CRDs.
+
 ## Trust and permissions
 
 The chart pins the Rivergate API origin in the Deployment. Do not put an API URL in a `RivergateStore`: a user-controlled endpoint could capture the projected workload JWT. Each store contains only the Rivergate cluster ID configured by a Rivergate system administrator.

@@ -1,6 +1,6 @@
 # Rivergate
 
-Rivergate is an open-source secrets management platform. ANUBIS is its secrets and cryptographic key management capability; THOTH is its observability capability. See the [product roadmap](docs/product-roadmap.md) for current scope, phase status and future-only modules.
+[Rivergate](https://rivergate.dev) is an open-source secrets management platform. ANUBIS is its secrets and cryptographic key management capability; THOTH is its observability capability. See the [product roadmap](docs/product-roadmap.md) for current scope, phase status and future-only modules.
 
 ## Repository layout
 
@@ -15,6 +15,7 @@ Rivergate is an open-source secrets management platform. ANUBIS is its secrets a
 - `docs/operations/phase-8-observability.md`: THOTH metrics, OTLP and live health verification.
 - `deployments/observability`: Prometheus scrape and alert-rule examples; no bundled metrics backend or dashboard.
 - `deployments`: Docker Compose development stack. The Kubernetes Operator Helm chart is under `operator/helm/rivergate-operator`.
+- `operator/`: Kubernetes controller-runtime Operator, Kubebuilder-style API types/markers, CRDs, reconciliation code and Helm chart.
 
 ## Local development
 
@@ -50,6 +51,14 @@ The dashboard provides local bootstrap sign-in and forced password change, confi
 ## Phase 6 status: in progress
 
 Project-key rotation activates a new project key and rewraps historical DEKs through resumable PostgreSQL batches. The developer reported `make test`, `make test-integration`, `make lint`, `make build`, and Compose validation passing on 2026-12-04. The first PostgreSQL dynamic credential provider supports organization-KEK-wrapped target configuration, exact operator-approved `host:port` targets, one-hour default/24-hour maximum leases, renewal/revocation, worker expiry, retries, idempotency and audit-gated one-time password responses. Root and organization key rotation and static-secret replacement schedules are implemented; disposable root rotation, schedule execution, target/recovery, and worker-restart exercises remain pending. The static schedule creates durable requests but does not change external credentials and has no dedicated behavior test yet. See [ADR-0010](docs/decisions/0010-project-key-rotation-jobs.md), [ADR-0011](docs/decisions/0011-postgresql-dynamic-credential-leases.md), [ADR-0012](docs/decisions/0012-hierarchical-key-rotation.md), [ADR-0013](docs/decisions/0013-static-secret-rotation-schedules.md), the [PostgreSQL provider guide](docs/operations/postgres-dynamic-credential-provider.md), and the [key rotation guide](docs/operations/key-hierarchy-rotation.md). DEK compromise re-encryption remains future work. Customer-facing KMS APIs still require a separate design and explicit authorization.
+
+## Phase 7 status: implementation present; live workload smoke pending
+
+The Operator is in `operator/`. It uses controller-runtime, Kubebuilder API markers and versioned CRDs for `RivergateStore` and `RivergateSecret`, with reconciliation and namespaced RBAC packaged in the Helm chart. Automated controller tests, envtest, workload database integration, Kind RBAC checks and chart rollout were developer-reported passing. A live Kind token-exchange/secret-delivery, source-update/revocation, and upgrade/recovery exercise remains open. See the [Operator guide](operator/README.md) and [architecture](docs/architecture/operator.md).
+
+## Phase 8 status: automated checks reported passing; local smoke pending
+
+THOTH includes live API/worker metrics, OTLP export, dependency and pool health, worker telemetry, and a system-admin observability view. The developer reported `make test`, `make test-integration`, `make lint`, `make build`, and `docker compose config --quiet` passing on 2026-12-04. The local Compose metrics/dashboard smoke remains pending; see the [THOTH verification guide](docs/operations/phase-8-observability.md).
 
 **Authentication flow:** `make bootstrap-admin` creates the initial local administrator and writes its one-time password to an owner-only file. Change the password at first login, configure Keycloak through the authenticated API, and explicitly grant system-admin access to a verified OIDC identity. After handoff, local password login is disabled except during out-of-band recovery (15-minute default, one-hour maximum). See [ADR-0008](docs/decisions/0008-human-authentication.md) and the [developer guide](docs/api/developer-guide.md).
 

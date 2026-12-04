@@ -618,7 +618,7 @@ func (s *Service) finishRevocationFailure(ctx context.Context, lease leaseOperat
 	return nil
 }
 
-func (s *Service) RunLeaseExpiryWorker(ctx context.Context, interval time.Duration, onError func(error)) error {
+func (s *Service) RunLeaseExpiryWorker(ctx context.Context, interval time.Duration, onError func(error), onResult ...func(time.Duration, bool, error)) error {
 	if interval <= 0 {
 		return errors.New("dynamic credential worker interval must be positive")
 	}
@@ -626,7 +626,11 @@ func (s *Service) RunLeaseExpiryWorker(ctx context.Context, interval time.Durati
 	defer ticker.Stop()
 	for {
 		for batch := 0; batch < 10; batch++ {
+			started := time.Now()
 			worked, err := s.ProcessDueLeaseRevocation(ctx)
+			if len(onResult) > 0 && onResult[0] != nil {
+				onResult[0](time.Since(started), worked, err)
+			}
 			if err != nil {
 				if onError != nil {
 					onError(err)

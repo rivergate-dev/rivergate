@@ -338,7 +338,7 @@ func (s *Service) processProjectKeyRotationBatch(ctx context.Context, organizati
 
 // RunProjectKeyRotations polls durable PostgreSQL state and processes bounded
 // batches. Redis is not used as the source of truth or as a job payload store.
-func (s *Service) RunProjectKeyRotations(ctx context.Context, interval time.Duration, onError func(error)) error {
+func (s *Service) RunProjectKeyRotations(ctx context.Context, interval time.Duration, onError func(error), onResult ...func(time.Duration, bool, error)) error {
 	if interval <= 0 {
 		return errors.New("project key rotation interval must be positive")
 	}
@@ -346,7 +346,11 @@ func (s *Service) RunProjectKeyRotations(ctx context.Context, interval time.Dura
 	defer ticker.Stop()
 	for {
 		for batch := 0; batch < 10; batch++ {
+			started := time.Now()
 			worked, err := s.ProcessProjectKeyRotationBatch(ctx)
+			if len(onResult) > 0 && onResult[0] != nil {
+				onResult[0](time.Since(started), worked, err)
+			}
 			if err != nil {
 				if onError != nil {
 					onError(err)

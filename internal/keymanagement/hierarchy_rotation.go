@@ -526,7 +526,7 @@ func (s *Service) rewrapOrganizationReferences(ctx context.Context, tx pgx.Tx, j
 	return processed, nil
 }
 
-func (s *Service) RunKeyHierarchyRotations(ctx context.Context, interval time.Duration, onError func(error)) error {
+func (s *Service) RunKeyHierarchyRotations(ctx context.Context, interval time.Duration, onError func(error), onResult ...func(time.Duration, bool, error)) error {
 	if interval <= 0 {
 		return errors.New("key hierarchy rotation interval must be positive")
 	}
@@ -534,7 +534,11 @@ func (s *Service) RunKeyHierarchyRotations(ctx context.Context, interval time.Du
 	defer ticker.Stop()
 	for {
 		for batch := 0; batch < 10; batch++ {
+			started := time.Now()
 			worked, err := s.ProcessKeyHierarchyRotationBatch(ctx)
+			if len(onResult) > 0 && onResult[0] != nil {
+				onResult[0](time.Since(started), worked, err)
+			}
 			if err != nil {
 				if onError != nil {
 					onError(err)

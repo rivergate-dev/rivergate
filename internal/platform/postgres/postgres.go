@@ -8,12 +8,13 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/rivergate-dev/rivergate/internal/config"
 )
 
-func NewPool(ctx context.Context, cfg config.Database) (*pgxpool.Pool, error) {
+func NewPool(ctx context.Context, cfg config.Database, tracers ...pgx.QueryTracer) (*pgxpool.Pool, error) {
 	dsn := url.URL{
 		Scheme: "postgres",
 		User:   url.UserPassword(cfg.User, cfg.Secret()),
@@ -34,6 +35,9 @@ func NewPool(ctx context.Context, cfg config.Database) (*pgxpool.Pool, error) {
 	poolConfig.MaxConnLifetime = 30 * time.Minute
 	poolConfig.MaxConnIdleTime = 5 * time.Minute
 	poolConfig.HealthCheckPeriod = 30 * time.Second
+	if len(tracers) > 0 {
+		poolConfig.ConnConfig.Tracer = tracers[0]
+	}
 	if cfg.SSLMode == "verify-full" || cfg.SSLMode == "verify-ca" {
 		if poolConfig.ConnConfig.TLSConfig == nil {
 			poolConfig.ConnConfig.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}

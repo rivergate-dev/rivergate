@@ -142,12 +142,17 @@ func encodeCheckpoint(org string, sequence int64, head []byte, keyID string, sig
 }
 
 // RunCheckpoints performs an immediate pass and then repeats on the configured interval.
-func RunCheckpoints(ctx context.Context, store *CheckpointStore, signer signing.Signer, interval time.Duration, onError func(error)) error {
+func RunCheckpoints(ctx context.Context, store *CheckpointStore, signer signing.Signer, interval time.Duration, onError func(error), onResult ...func(time.Duration, bool, error)) error {
 	if interval <= 0 {
 		return errors.New("checkpoint interval must be positive")
 	}
 	for {
-		if _, err := store.CheckpointPending(ctx, signer); err != nil && onError != nil {
+		started := time.Now()
+		created, err := store.CheckpointPending(ctx, signer)
+		if len(onResult) > 0 && onResult[0] != nil {
+			onResult[0](time.Since(started), created > 0, err)
+		}
+		if err != nil && onError != nil {
 			onError(err)
 		}
 		timer := time.NewTimer(interval)

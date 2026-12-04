@@ -48,7 +48,7 @@ paths:
       description: Restricted to Rivergate system administrators. Values are current/process-lifetime only and contain no secret or tenant identifiers.
       responses:
         '200':
-          description: Live API, worker, PostgreSQL and Redis health plus API request counters
+          description: Live component health, API process counters, PostgreSQL and Redis pool snapshots, aggregate rotation state and worker job outcomes
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ObservabilityOverview' }
@@ -1153,19 +1153,23 @@ components:
   schemas:
     ObservabilityOverview:
       type: object
-      required: [sampled_at, api, components, active_alerts]
+      required: [sampled_at, api, components, pools, rotation, worker_telemetry_available, active_alerts]
       properties:
         sampled_at: { type: string, format: date-time }
         api: { $ref: '#/components/schemas/ProcessTelemetry' }
         components:
           type: array
           items: { $ref: '#/components/schemas/ComponentStatus' }
+        pools: { $ref: '#/components/schemas/PoolSnapshot' }
+        rotation: { $ref: '#/components/schemas/RotationSnapshot' }
+        worker_telemetry_available: { type: boolean }
+        worker_telemetry: { $ref: '#/components/schemas/WorkerTelemetry' }
         active_alerts:
           type: array
           items: { type: string }
     ProcessTelemetry:
       type: object
-      required: [service, started_at, uptime_seconds, requests_since_start, server_errors_since_start, average_request_seconds, otlp_export_configured, prometheus_scrape_configured]
+      required: [service, started_at, uptime_seconds, requests_since_start, server_errors_since_start, average_request_seconds, otlp_export_configured, otlp_logs_configured, otlp_metrics_configured, otlp_traces_configured, prometheus_scrape_configured]
       properties:
         service: { type: string, const: rivergate-api }
         started_at: { type: string, format: date-time }
@@ -1174,7 +1178,70 @@ components:
         server_errors_since_start: { type: integer, minimum: 0 }
         average_request_seconds: { type: number, minimum: 0 }
         otlp_export_configured: { type: boolean }
+        otlp_logs_configured: { type: boolean }
+        otlp_metrics_configured: { type: boolean }
+        otlp_traces_configured: { type: boolean }
         prometheus_scrape_configured: { type: boolean }
+    PoolSnapshot:
+      type: object
+      required: [postgres, redis]
+      properties:
+        postgres: { $ref: '#/components/schemas/PostgresPoolSnapshot' }
+        redis: { $ref: '#/components/schemas/RedisPoolSnapshot' }
+    PostgresPoolSnapshot:
+      type: object
+      required: [available, total, acquired, idle, max, acquire_count, acquire_wait_seconds, empty_acquire_count, cancelled_acquire_count]
+      properties:
+        available: { type: boolean }
+        total: { type: integer, minimum: 0 }
+        acquired: { type: integer, minimum: 0 }
+        idle: { type: integer, minimum: 0 }
+        max: { type: integer, minimum: 0 }
+        acquire_count: { type: integer, minimum: 0 }
+        acquire_wait_seconds: { type: number, minimum: 0 }
+        empty_acquire_count: { type: integer, minimum: 0 }
+        cancelled_acquire_count: { type: integer, minimum: 0 }
+        new_connections: { type: integer, minimum: 0 }
+    RedisPoolSnapshot:
+      type: object
+      required: [available, total, idle, pending, hits, misses, timeouts, wait_seconds]
+      properties:
+        available: { type: boolean }
+        total: { type: integer, minimum: 0 }
+        idle: { type: integer, minimum: 0 }
+        pending: { type: integer, minimum: 0 }
+        hits: { type: integer, minimum: 0 }
+        misses: { type: integer, minimum: 0 }
+        timeouts: { type: integer, minimum: 0 }
+        wait_seconds: { type: number, minimum: 0 }
+    RotationSnapshot:
+      type: object
+      required: [available, active_project_key_jobs, active_hierarchy_key_jobs, pending_secret_replacements, pending_lease_revocations, failed_leases_last_day]
+      properties:
+        available: { type: boolean }
+        active_project_key_jobs: { type: integer, minimum: 0 }
+        active_hierarchy_key_jobs: { type: integer, minimum: 0 }
+        pending_secret_replacements: { type: integer, minimum: 0 }
+        pending_lease_revocations: { type: integer, minimum: 0 }
+        failed_leases_last_day: { type: integer, minimum: 0 }
+    WorkerTelemetry:
+      type: object
+      required: [service, uptime_seconds, jobs]
+      properties:
+        service: { type: string, const: rivergate-worker }
+        uptime_seconds: { type: number, minimum: 0 }
+        jobs:
+          type: array
+          items: { $ref: '#/components/schemas/WorkerJobSnapshot' }
+    WorkerJobSnapshot:
+      type: object
+      required: [kind, runs, failures, worked_batches, average_duration_seconds]
+      properties:
+        kind: { type: string, enum: [audit_checkpoint, project_key_rotation, key_hierarchy_rotation, dynamic_credential_expiry, secret_rotation_schedule] }
+        runs: { type: integer, minimum: 0 }
+        failures: { type: integer, minimum: 0 }
+        worked_batches: { type: integer, minimum: 0 }
+        average_duration_seconds: { type: number, minimum: 0 }
     ComponentStatus:
       type: object
       required: [name, status]

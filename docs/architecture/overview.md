@@ -24,7 +24,7 @@ flowchart LR
   CRYPTO --> LOCAL[Local key provider]
 ```
 
-The Kubernetes Operator is a separately deployed API client. General Redis Streams delivery remains out of scope. Phase 8 now adds OpenTelemetry HTTP metric and trace instrumentation, Prometheus scraping, and a native THOTH live health view; broader datastore, rotation and Operator instrumentation remains in progress.
+The Kubernetes Operator is a separately deployed API client. General Redis Streams delivery remains out of scope. Phase 8 adds OpenTelemetry HTTP, PostgreSQL, Redis and worker rotation instrumentation, Prometheus scraping, optional OTLP logs/metrics/traces and a native THOTH health/alert view. Historical storage, notifications and Operator reconciliation telemetry remain future work.
 
 The current Rivergate-managed local provider uses an explicitly provisioned root-key file outside PostgreSQL, Redis and the process image. External KMS/HSM adapters are future providers and will add a separate trust boundary. Root key material is never persisted in either database. The hierarchy and approved local custody model are documented in [ADR-0003](../decisions/0003-key-custody-and-bootstrap.md), [ADR-0005](../decisions/0005-tenant-isolation.md), and [key lifecycle procedures](key-lifecycle.md).
 

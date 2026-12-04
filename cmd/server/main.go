@@ -47,13 +47,9 @@ func run() error {
 		return err
 	}
 	defer rootKeys.Close()
-	logger, err := logging.New(cfg.LogLevel, cfg.LogFormat)
-	if err != nil {
-		return err
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	telemetry, err := observability.New(ctx, "rivergate-api", logger)
+	telemetry, err := observability.New(ctx, "rivergate-api", slog.Default())
 	if err != nil {
 		return errors.New("configure API telemetry")
 	}
@@ -61,16 +57,21 @@ func run() error {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout.Std())
 		defer cancel()
 		if err := telemetry.Shutdown(shutdownCtx); err != nil {
-			logger.Error("flush API telemetry before shutdown")
+			slog.Error("flush API telemetry before shutdown")
 		}
 	}()
-
-	db, err := postgres.NewPool(ctx, cfg.Database)
+	logger, err := logging.New(cfg.LogLevel, cfg.LogFormat)
+	if err != nil {
+		return err
+	}
+	db, err := postgres.NewPool(ctx, cfg.Database, telemetry.PGXTracer())
 	if err != nil {
 		return errors.New("configure PostgreSQL connection pool")
 	}
 	defer db.Close()
 	cache := redispool.New(cfg.Redis)
+	cache.Instrument(telemetry.RedisHook())
+	telemetry.SetPoolStats(db, cache)
 	defer func() {
 		if err := cache.Close(); err != nil {
 			logger.Error("close Redis client", "error", err)

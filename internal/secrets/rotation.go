@@ -239,12 +239,16 @@ func ProcessDueSecretRotations(ctx context.Context, pool interface {
 
 func RunSecretRotationScheduler(ctx context.Context, pool interface {
 	BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error)
-}, auditStore *audit.PostgresStore, interval time.Duration, onError func(error)) error {
+}, auditStore *audit.PostgresStore, interval time.Duration, onError func(error), onResult ...func(time.Duration, bool, error)) error {
 	if interval <= 0 {
 		return errors.New("secret rotation scheduler interval must be positive")
 	}
 	for {
+		started := time.Now()
 		worked, err := ProcessDueSecretRotations(ctx, pool, auditStore)
+		if len(onResult) > 0 && onResult[0] != nil {
+			onResult[0](time.Since(started), worked, err)
+		}
 		if err != nil && onError != nil {
 			onError(err)
 		}

@@ -1,0 +1,40 @@
+groups:
+  - name: rivergate-thoth
+    rules:
+      - alert: RivergateAPI5xxElevated
+        expr: sum by (job, instance) (rate(rivergate_http_requests_total{job="rivergate-api",status_class="5xx"}[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Rivergate API is returning elevated 5xx responses
+
+      - alert: RivergatePostgresPoolPressure
+        expr: rivergate_pool_connections{dependency="postgres",state="acquired"} / ignoring (state) rivergate_pool_connections{dependency="postgres",state="max"} >= 0.9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Rivergate PostgreSQL connection pool is at least 90% acquired
+
+      - alert: RivergateRedisPoolTimeouts
+        expr: delta(rivergate_pool_stat{dependency="redis",stat="timeouts"}[5m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: Rivergate Redis pool had a wait timeout in the last five minutes
+
+      - alert: RivergateWorkerJobFailures
+        expr: increase(rivergate_worker_job_runs_total{job="rivergate-worker",result="error"}[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: A Rivergate background job batch failed in the last ten minutes
+
+      - alert: RivergateLeaseRevocationPending
+        expr: rivergate_rotation_items{job="rivergate-worker",kind="lease_revocations",state="current"} > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Rivergate has dynamic credential revocations pending

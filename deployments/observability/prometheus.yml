@@ -1,0 +1,17 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/rivergate-alerts.yml
+
+scrape_configs:
+  - job_name: rivergate-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: [api:9464]
+
+  - job_name: rivergate-worker
+    metrics_path: /metrics
+    static_configs:
+      - targets: [worker:9464]

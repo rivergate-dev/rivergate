@@ -30,6 +30,21 @@ func New(cfg config.Redis) *Client {
 	return &Client{client: redis.NewClient(options)}
 }
 
+func (c *Client) Instrument(hook redis.Hook) {
+	if c != nil && c.client != nil && hook != nil {
+		c.client.AddHook(hook)
+	}
+}
+
+func (c *Client) PoolTelemetrySnapshot() (total, idle, pending, hits, misses, timeouts uint64, wait time.Duration) {
+	if c == nil || c.client == nil {
+		return
+	}
+	stats := c.client.PoolStats()
+	return uint64(stats.TotalConns), uint64(stats.IdleConns), uint64(stats.PendingRequests),
+		uint64(stats.Hits), uint64(stats.Misses), uint64(stats.Timeouts), time.Duration(stats.WaitDurationNs)
+}
+
 func (c *Client) Ping(ctx context.Context) error {
 	return c.client.Ping(ctx).Err()
 }

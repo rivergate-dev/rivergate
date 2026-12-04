@@ -12,6 +12,7 @@ import (
 	"github.com/rivergate-dev/rivergate/internal/config"
 	"github.com/rivergate-dev/rivergate/internal/keyprovider"
 	"github.com/rivergate-dev/rivergate/internal/platform/logging"
+	"github.com/rivergate-dev/rivergate/internal/platform/observability"
 	"github.com/rivergate-dev/rivergate/internal/platform/postgres"
 	"github.com/rivergate-dev/rivergate/internal/platform/redispool"
 	"github.com/rivergate-dev/rivergate/internal/worker"
@@ -47,23 +48,36 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	telemetry, err := observability.New(ctx, "rivergate-worker", slog.Default())
+	if err != nil {
+		return errors.New("configure worker telemetry")
+	}
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout.Std())
+		defer cancel()
+		if err := telemetry.Shutdown(shutdownCtx); err != nil {
+			slog.Error("flush worker telemetry before shutdown")
+		}
+	}()
 	logger, err := logging.New(cfg.LogLevel, cfg.LogFormat)
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
-	db, err := postgres.NewPool(ctx, cfg.Database)
+	db, err := postgres.NewPool(ctx, cfg.Database, telemetry.PGXTracer())
 	if err != nil {
 		return errors.New("configure PostgreSQL connection pool")
 	}
 	defer db.Close()
 	cache := redispool.New(cfg.Redis)
+	cache.Instrument(telemetry.RedisHook())
+	telemetry.SetPoolStats(db, cache)
 	defer func() {
 		if err := cache.Close(); err != nil {
 			logger.Error("close Redis client", "error", err)
 		}
 	}()
-	return worker.Run(ctx, logger, db, cache, cfg.WorkerHealthAddr, cfg, auditSigner, rootKeys)
+	return worker.Run(ctx, logger, db, cache, cfg.WorkerHealthAddr, cfg, auditSigner, rootKeys, telemetry)
 }

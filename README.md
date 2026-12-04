@@ -13,6 +13,7 @@ Rivergate is an open-source secrets management platform. ANUBIS is its secrets a
 - `docs/product-roadmap.md`: ANUBIS/THOTH scope, phase status and roadmap boundaries.
 - `docs/operations`: local development and operational guidance.
 - `docs/operations/phase-8-observability.md`: THOTH metrics, OTLP and live health verification.
+- `deployments/observability`: Prometheus scrape and alert-rule examples; no bundled metrics backend or dashboard.
 - `deployments`: Docker Compose development stack. The Kubernetes Operator Helm chart is under `operator/helm/rivergate-operator`.
 
 ## Local development

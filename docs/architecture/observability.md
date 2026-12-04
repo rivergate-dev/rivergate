@@ -1,42 +1,43 @@
 # Observability architecture
 
-**Status:** Phase 8 in progress. The first implementation increment provides API/worker Prometheus metrics, optional OTLP HTTP metrics and traces, structured log trace correlation for sampled API requests, dependency health measurements, worker background failure counters, and a system-admin-only THOTH live health view. Broader dependency/job instrumentation, alert delivery and telemetry history remain open.
+**Status:** Phase 8 implementation is in place; automated and operational verification is pending. THOTH is the operational telemetry surface inside the Rivergate product. It is not a replacement for the durable security audit store.
 
-## Signals and boundaries
+## Signals and integrations
 
-API and worker processes expose Prometheus metrics on separate configurable listeners (`METRICS_ADDR` defaults to loopback port 9464; `WORKER_METRICS_ADDR` defaults to loopback port 9465). When an OTLP endpoint is configured, both processes export OpenTelemetry HTTP metrics and sampled traces using OTLP/HTTP. Rivergate keeps structured `slog` logs on stdout; request-scoped logs include trace and span IDs when their request has a sampled trace. Log collectors can ingest stdout without changing the application. Audit remains a separate durable system. THOTH's first health view is native and does not require Grafana, Loki or Tempo.
+The API and worker provide three export paths:
 
-The API samples 10% of requests as independent root traces. It does not accept caller-provided sampling decisions or yet propagate trace context across outbound service calls. This prevents an untrusted caller from forcing every request to be sampled; distributed trace propagation can be added when Rivergate defines trusted proxy and service boundaries.
+- Prometheus-compatible `/metrics` scrape endpoints on private listeners. The default local addresses are `127.0.0.1:9464` for API and `127.0.0.1:9465` for worker. Rivergate Compose binds both containers to internal port 9464 and does not publish either metrics listener on the host.
+- Optional OTLP/HTTP logs, metrics and traces for an OpenTelemetry Collector or compatible receiver. Rivergate accepts the standard shared and per-signal `OTEL_EXPORTER_OTLP_*` endpoints and headers, plus `OTEL_{LOGS,METRICS,TRACES}_EXPORTER` selectors. Remote log bodies and attributes both use allowlists.
+- Structured logs on stdout for container log collectors. Sampled request logs carry trace/span correlation when a span exists. The optional OTLP log path uses a bounded attribute allowlist; raw error values and arbitrary log attributes are excluded from remote export.
 
-Telemetry is operational and may be sampled/retained differently from audit. It must never contain plaintext secret values, passwords, private keys, tokens, decrypted provider configs, secret request/response bodies or unbounded secret paths. Use low-cardinality labels; no organization/secret IDs as metric labels. If identifiers are needed in traces, classify and redact them and restrict access.
+Prometheus-compatible scrapers and OTLP/HTTP collectors are the supported external integration interfaces. Scrape and alert-rule examples live in `deployments/observability`. Prometheus evaluates the supplied rules; notification delivery requires separately configured Alertmanager. Backends can consume the scrape or OTLP interfaces; Rivergate does not bundle Grafana, a collector, or a third-party dashboard. The native THOTH page is available to system administrators and reports current health and actual process/database measurements.
 
-## Instrumentation
+The API creates 10% sampled root traces without honoring caller-supplied sampling flags or trace context. PostgreSQL and Redis operations become child spans when they run inside a sampled request. Worker database operations are independently sampled. No request bodies, bind values, Redis keys, secret paths or credentials are added to spans.
 
-- API and worker HTTP request counts, latency histograms, active requests, response class and route template. Route labels are chi templates, never concrete paths.
-- Authentication and authorization outcomes using bounded reason classes, not credentials or arbitrary paths.
-- Secret encrypt/decrypt duration and success/failure class; no sizes or names unless explicitly privacy-reviewed.
-- PostgreSQL and Redis availability from live readiness checks. Pool-level and command-level timings are planned follow-up instrumentation.
-- Worker background-job failure counters use fixed job kinds. Success duration, queue lag, attempts and lease age are planned follow-up instrumentation.
-- Rotation success/failure/duration/age, key rewrap progress, provider throttles and recovery state.
-- Operator reconciliation counts, duration, errors, rate-limit backoff and version skew; never secret values.
-- Process CPU, memory, goroutines, GC, uptime and readiness.
+## Measurements
 
-Avoid high-cardinality dimensions. Use route templates, job-kind enums, provider enums and sanitized status classes. Traces omit HTTP bodies and redact sensitive headers (`Authorization`, cookies, API keys). Structured logs use allowlisted fields and centralized redaction.
+- HTTP: requests, latency, active requests, method, chi route template and response class for API and worker health endpoints.
+- PostgreSQL: bounded SELECT/INSERT/UPDATE/DELETE/other operation counts and durations, errors without SQL or argument values, and live pool state/acquisition counters.
+- Redis: bounded command categories and durations, errors without key/value/argument data, pipeline timing, and live connection pool state, waits and timeouts.
+- Worker: per-batch runs, failures, worked batches and duration for audit checkpoints, project-key rotation, key-hierarchy rotation, dynamic-credential expiry/revocation and scheduled secret replacement requests.
+- Rotation state: aggregate running key-rotation jobs, pending static-secret replacement requests, pending dynamic-credential revocations and failed dynamic leases in the last 24 hours. The query returns no tenant or resource identifiers.
+- Process/runtime: Go runtime and process collectors, plus uptime and API request totals since process start.
+- Health: liveness and readiness for API and worker, plus current PostgreSQL/Redis availability.
 
-## Native observability product surface
+Metric labels use bounded enums, status classes, route templates, dependency names and fixed worker job names. Rivergate does not attach organization, project, principal, secret, lease or provider IDs to telemetry labels. API request totals, worker job outcomes and pool counters are process-lifetime values and reset after a restart.
 
-The current THOTH view is available to system administrators and reports live API, worker, PostgreSQL and Redis status plus API process-lifetime request totals, 5xx count and average latency. It labels the process reset boundary and polls current data; it does not imply historical retention or show synthetic values. Alert cards report only current failed/unconfigured health checks. Notification delivery and historical dashboards are not implemented. Prometheus scraping and OTLP export remain separate interfaces for supported collectors.
+## Alerts and health semantics
 
-## Health semantics
+THOTH currently derives active alerts from real current or process-lifetime state: unavailable dependencies/worker, unconfigured worker health, API 5xx since process start, PostgreSQL pool at 90% capacity, Redis pool wait timeouts, worker job failures since worker start, pending dynamic-credential revocations and dynamic lease failures in the last 24 hours. Prometheus rule examples evaluate API 5xx rate, pool pressure/timeouts, worker failures and pending revocations. These are not durable incident records. Rivergate does not send notifications or retain alert history; configure Alertmanager separately for delivery.
 
-- **Liveness:** current endpoint reports process liveness.
-- **Readiness:** API and worker endpoints check PostgreSQL and Redis availability and update bounded dependency-up metrics.
-- **Startup:** no separate startup probe is implemented; deployments rely on readiness and service startup behavior.
+- **Liveness:** reports that the process responds.
+- **Readiness:** checks PostgreSQL and Redis availability and updates dependency metrics.
+- **Worker observability health:** an internal-network-only aggregate endpoint provides fixed job counters to the API for the system-admin dashboard. It contains no secret or tenant identifiers.
+- **Metrics listeners:** unauthenticated; bind only to a private network and restrict access to approved scrapers.
+- **Audit:** remains append-only PostgreSQL data with the approved hash chain and signed checkpoints. Telemetry exporters and failures do not participate in audit durability and cannot bypass ADR-0006.
 
-Health endpoints expose only component state and safe reason codes. Protect detailed diagnostics from unauthenticated access. Audit and telemetry exporter failures have separate policies; inability to persist required audit events blocks sensitive operations.
+OTLP setup or delivery failure is logged generically and does not block API requests, worker jobs or audit-gated secret operations. The dashboard shows whether each exporter was configured; it cannot assert collector reachability from configuration alone.
 
-An OTLP exporter setup or delivery failure is logged with a generic message and never blocks API requests, worker jobs or audit-gated secret operations. The dashboard's OTLP field indicates exporter configuration, not collector reachability.
+## Deliberate limits
 
-## Alerts and operations
-
-The THOTH page reports current API, PostgreSQL, Redis and configured worker readiness failures. It does not deliver notifications. Later alert rules should cover sustained API errors/latency, database saturation, Redis outage, queue age, worker lease churn, rotation failures, audit persistence/integrity errors, disk saturation and backup/restore status as the corresponding telemetry becomes available. Alert payloads include request/job IDs and sanitized resource references only. OTLP export is optional; the Prometheus listener is available without an external service.
+The first complete THOTH increment does not provide historical storage, notification delivery, a public customer metrics API, Operator reconciliation metrics, or credential/secret-specific dimensions. Add those only with real measurements, bounded attributes and a reviewed privacy boundary.

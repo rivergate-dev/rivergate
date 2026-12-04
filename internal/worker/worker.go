@@ -21,18 +21,10 @@ import (
 )
 
 // Run provides the worker lifecycle, health surface, and signed audit checkpoints.
-func Run(ctx context.Context, logger *slog.Logger, database *pgxpool.Pool, redis httpx.Dependency, healthAddr string, cfg config.Config, signer signing.Signer, root keyprovider.Provider) error {
-	telemetry, err := observability.New(ctx, "rivergate-worker", logger)
-	if err != nil {
-		return errors.New("configure worker telemetry")
+func Run(ctx context.Context, logger *slog.Logger, database *pgxpool.Pool, redis httpx.Dependency, healthAddr string, cfg config.Config, signer signing.Signer, root keyprovider.Provider, telemetry *observability.Telemetry) error {
+	if telemetry == nil {
+		return errors.New("worker telemetry is required")
 	}
-	defer func() {
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout.Std())
-		defer cancel()
-		if err := telemetry.Shutdown(shutdownCtx); err != nil {
-			logger.Error("flush worker telemetry before shutdown")
-		}
-	}()
 	checkpointStore, err := audit.NewCheckpointStore(database)
 	if err != nil {
 		return err
@@ -90,48 +82,48 @@ func Run(ctx context.Context, logger *slog.Logger, database *pgxpool.Pool, redis
 	hierarchyDone := make(chan struct{})
 	dynamicDone := make(chan struct{})
 	secretRotationDone := make(chan struct{})
+	observeJob := func(kind string) func(time.Duration, bool, error) {
+		return func(duration time.Duration, worked bool, err error) {
+			telemetry.RecordJobPass(kind, duration, worked, err)
+		}
+	}
 	go func() {
 		defer close(checkpointDone)
 		if err := audit.RunCheckpoints(workerCtx, checkpointStore, signer, cfg.AuditCheckpointInterval.Std(), func(err error) {
-			telemetry.RecordJobFailure("audit_checkpoint")
 			logger.Error("background job pass failed", "job_kind", "audit_checkpoint")
-		}); err != nil {
+		}, observeJob("audit_checkpoint")); err != nil {
 			logger.Error("background job runner stopped", "job_kind", "audit_checkpoint")
 		}
 	}()
 	go func() {
 		defer close(rotationDone)
 		if err := keyService.RunProjectKeyRotations(workerCtx, 2*time.Second, func(err error) {
-			telemetry.RecordJobFailure("project_key_rotation")
 			logger.Error("background job pass failed", "job_kind", "project_key_rotation")
-		}); err != nil {
+		}, observeJob("project_key_rotation")); err != nil {
 			logger.Error("background job runner stopped", "job_kind", "project_key_rotation")
 		}
 	}()
 	go func() {
 		defer close(hierarchyDone)
 		if err := keyService.RunKeyHierarchyRotations(workerCtx, 2*time.Second, func(err error) {
-			telemetry.RecordJobFailure("key_hierarchy_rotation")
 			logger.Error("background job pass failed", "job_kind", "key_hierarchy_rotation")
-		}); err != nil {
+		}, observeJob("key_hierarchy_rotation")); err != nil {
 			logger.Error("background job runner stopped", "job_kind", "key_hierarchy_rotation")
 		}
 	}()
 	go func() {
 		defer close(dynamicDone)
 		if err := dynamicService.RunLeaseExpiryWorker(workerCtx, 2*time.Second, func(err error) {
-			telemetry.RecordJobFailure("dynamic_credential_expiry")
 			logger.Error("background job pass failed", "job_kind", "dynamic_credential_expiry")
-		}); err != nil {
+		}, observeJob("dynamic_credential_expiry")); err != nil {
 			logger.Error("background job runner stopped", "job_kind", "dynamic_credential_expiry")
 		}
 	}()
 	go func() {
 		defer close(secretRotationDone)
 		if err := secrets.RunSecretRotationScheduler(workerCtx, database, auditStore, time.Minute, func(err error) {
-			telemetry.RecordJobFailure("secret_rotation_schedule")
 			logger.Error("background job pass failed", "job_kind", "secret_rotation_schedule")
-		}); err != nil {
+		}, observeJob("secret_rotation_schedule")); err != nil {
 			logger.Error("background job runner stopped", "job_kind", "secret_rotation_schedule")
 		}
 	}()

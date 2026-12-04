@@ -131,6 +131,38 @@ func (s *Service) StartProjectKeyRotation(ctx context.Context, principalID, orga
 	return job, nil
 }
 
+func (s *Service) StartOrganizationKeyRotation(ctx context.Context, principalID, organizationID string) (keymanagement.HierarchyRotationJob, error) {
+	if err := s.authorize(ctx, principalID, organizationID, authorization.Organization, organizationID,
+		authorization.ManageKeys, "key.organization.rotate.start"); err != nil {
+		return keymanagement.HierarchyRotationJob{}, err
+	}
+	job, err := s.keys.StartOrganizationKEKRotation(ctx, organizationID, keymanagement.Actor{
+		Type: "human", ID: principalID, RequestID: requestIDFromContext(ctx),
+	})
+	if err != nil {
+		return keymanagement.HierarchyRotationJob{}, ErrUnavailable
+	}
+	return job, nil
+}
+
+func (s *Service) GetOrganizationKeyRotation(ctx context.Context, principalID, organizationID, jobID string) (keymanagement.HierarchyRotationJob, error) {
+	if err := s.authorize(ctx, principalID, organizationID, authorization.Organization, organizationID,
+		authorization.ManageKeys, "key.organization.rotate.status"); err != nil {
+		return keymanagement.HierarchyRotationJob{}, err
+	}
+	job, err := s.keys.GetHierarchyRotation(ctx, "organization", organizationID, jobID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return keymanagement.HierarchyRotationJob{}, ErrNotFound
+	}
+	if err != nil {
+		return keymanagement.HierarchyRotationJob{}, ErrUnavailable
+	}
+	if err := s.record(ctx, organizationID, principalID, "key.organization.rotate.status", "key-hierarchy-rotation", job.ID, "success"); err != nil {
+		return keymanagement.HierarchyRotationJob{}, err
+	}
+	return job, nil
+}
+
 func (s *Service) GetProjectKeyRotation(ctx context.Context, principalID, organizationID, projectID, jobID string) (keymanagement.RotationJob, error) {
 	if err := s.authorize(ctx, principalID, organizationID, authorization.Project, projectID,
 		authorization.ManageKeys, "key.project.rotate.status"); err != nil {

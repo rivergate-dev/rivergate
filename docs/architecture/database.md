@@ -1,6 +1,6 @@
 # Database architecture
 
-**Status:** The current schema includes the Phase 2–5 tables through migration `000009_local_bootstrap_oidc.sql`, project-key rotation jobs in `000010_project_key_rotation.sql`, and dynamic provider/lease metadata in `000011_dynamic_credentials.sql`. The Phase 6 migrations have not yet been verified by the developer's test run. Migration `000008_retire_legacy_bootstrap_token.sql` removes the obsolete one-time OIDC-claim bootstrap table. Migrations `000005_core_secrets.sql` and `000006_secret_access_policies.sql` implement tenant-scoped project, environment, secret, immutable encrypted-version tables, and resource-scoped access policies.
+**Status:** The current schema includes Phase 2–5 tables, project-key rotation jobs in migration `000010`, dynamic provider/lease metadata in `000011`, root/organization key rotation state/jobs in `000012`, and per-secret rotation schedules/requests in `000013`. The new Phase 6 migrations have not yet been tested by the developer. Migration `000008_retire_legacy_bootstrap_token.sql` removes the obsolete one-time OIDC-claim bootstrap table. Migrations `000005_core_secrets.sql` and `000006_secret_access_policies.sql` implement tenant-scoped project, environment, secret, immutable encrypted-version tables, and resource-scoped access policies.
 
 ## Principles
 
@@ -16,7 +16,7 @@ Migration `000005_core_secrets.sql` implements the Phase 3 `projects`, `environm
 
 Migration `000007_api_tokens.sql` implements principal-bound personal API tokens for Phase 4. The older conceptual `machine_identities` and `access_tokens` rows below describe a separate future machine credential model; they are not the Phase 4 user-token schema.
 
-Current migrations also create audit heads/events/checkpoints, key metadata, local bootstrap and recovery state, encrypted OIDC provider configuration, the Phase 6 `project_key_rotation_jobs` table, encrypted dynamic PostgreSQL provider configuration, lease metadata, and hashed idempotency records. Dynamic lease rows contain no password. `teams`, independent machine identity/access token tables, generalized jobs/outbox events, additional credential-provider integrations, recovery catalog metadata, and organization/root rotation jobs remain future concepts.
+Current migrations also create audit heads/events/checkpoints, key metadata, local bootstrap and recovery state, encrypted OIDC provider configuration, project and hierarchy key-rotation jobs, encrypted dynamic PostgreSQL provider configuration, lease metadata, hashed idempotency records, and static secret rotation policies/requests. Dynamic lease rows and static rotation requests contain no password or secret value. `teams`, independent machine identity/access token tables, generalized jobs/outbox events, additional credential-provider integrations, DEK-compromise re-encryption metadata and recovery catalog metadata remain future concepts.
 
 | Table | Important columns and invariants |
 |---|---|
@@ -38,15 +38,17 @@ Current migrations also create audit heads/events/checkpoints, key metadata, loc
 | `secret_versions` | `id`, org/project/env/secret IDs, monotonic logical version, created-by/time and immutable user-visible version metadata |
 | `secret_version_envelopes` | immutable envelope revision ID, secret-version ID, ciphertext, nonce, algorithm, wrapped DEK, project/org/root key IDs and versions, parent-wrap metadata, crypto/AAD format versions, created-at; one active revision pointer per logical version |
 | `key_records` | non-secret key metadata and wrapped child key bytes for organization KEKs/project keys: provider, parent key ID/version, scope, key ID/version, wrapped key material, lifecycle state and timestamps; never plaintext root/KEK/project key material |
+| `root_key_state` | one deployment-wide active root key reference; contains no key bytes and must match the configured key provider |
+| `project_key_rotation_jobs`, `key_hierarchy_rotation_jobs` | durable scope, target references, progress and audit request IDs for resumable rewrap work; no key bytes or secret values |
 | `dynamic_credential_providers` | project-scoped PostgreSQL target metadata, organization-KEK reference, wrapped random config DEK, encrypted DSN, status and configuring identity; never plaintext DSN |
 | `dynamic_secret_leases` | opaque lease ID, tenant/provider/principal references, state, expiry, retry/worker lease metadata and hashed issue idempotency/fingerprint; no password column or password material |
 | `dynamic_credential_operations` | lease-scoped hashed idempotency key/fingerprint and renew/revoke state; no response password |
 | `machine_identities` | future independent machine principal: org/scope, name, issuer/audience/config, status, expiry policy |
 | `access_tokens` | future machine identity token verifier and scope metadata; not implemented by Phase 4 personal tokens |
-| `rotation_policies` | org/project/secret scope, provider type, encrypted provider config reference, schedule, retry/policy version |
+| `secret_rotation_policies` | tenant-scoped secret interval and next due timestamp; due requests do not contain secret material |
+| `secret_rotation_requests` | due/completion/cancellation state; a normal secret update completes a pending request atomically |
 | `jobs` | durable job state, kind/schema version, idempotency key, tenant/resource, non-secret payload, lease/attempt/status, redacted error code |
 | `outbox_events` | job/event ID, version, destination, created/delivered time, attempts; payload non-sensitive |
-| `rotation_policies` | future schedule and policy for rotation of stored static secret values; current dynamic lease expiry is implemented separately |
 | `integrations` | scoped adapter config; credential references are encrypted using the same envelope service or external secret reference |
 | `audit_heads` | per-organization chain current sequence/hash with concurrency control |
 | `audit_events` | immutable tenant, actor, action, resource, timestamp, outcome, source, correlation ID, chain sequence, previous/event hash, schema version; no secret values |

@@ -131,6 +131,14 @@ func (s *Service) RegisterPostgresProvider(ctx context.Context, organizationID, 
 		return ProviderMetadata{}, errors.New("begin dynamic credential provider registration")
 	}
 	defer rollback(tx)
+	var activeKeyID string
+	var activeKeyVersion uint32
+	if err := tx.QueryRow(ctx, `SELECT key_id,key_version FROM key_records
+		WHERE organization_id=$1 AND project_id IS NULL AND key_type='organization_kek' AND status='active' FOR SHARE`,
+		organizationID).Scan(&activeKeyID, &activeKeyVersion); err != nil ||
+		activeKeyID != organizationKey.ID || activeKeyVersion != organizationKey.Version {
+		return ProviderMetadata{}, errors.New("organization key changed during provider registration")
+	}
 	err = tx.QueryRow(ctx, `INSERT INTO dynamic_credential_providers
 		(provider_id,organization_id,project_id,provider_type,target_host,target_port,target_database,
 		config_version,organization_key_id,organization_key_version,wrapped_data_key,config_nonce,encrypted_config,status,configured_by)

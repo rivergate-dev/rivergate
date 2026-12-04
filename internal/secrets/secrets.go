@@ -173,6 +173,37 @@ func (s *Service) writeNewVersionValue(ctx context.Context, principalID, orgID, 
 	}); err != nil {
 		return Secret{}, ErrUnavailable
 	}
+	if action == "secret.update" {
+		rows, err := tx.Query(ctx, `UPDATE secret_rotation_requests SET status='completed',
+			completed_version_number=$5,completed_at=now() WHERE organization_id=$1 AND project_id=$2
+			AND environment_id=$3 AND secret_id=$4 AND status='pending' RETURNING rotation_request_id`,
+			orgID, projectID, environmentID, secretID, next)
+		if err != nil {
+			return Secret{}, ErrUnavailable
+		}
+		var requestIDs []string
+		for rows.Next() {
+			var rotationRequestID string
+			if err := rows.Scan(&rotationRequestID); err != nil {
+				rows.Close()
+				return Secret{}, ErrUnavailable
+			}
+			requestIDs = append(requestIDs, rotationRequestID)
+		}
+		rowsErr := rows.Err()
+		rows.Close()
+		if rowsErr != nil {
+			return Secret{}, ErrUnavailable
+		}
+		for _, rotationRequestID := range requestIDs {
+			if err := s.audit.AppendInTransaction(ctx, tx, audit.Event{Organization: orgID,
+				ActorType: "human", ActorID: principalID, Action: "secret.rotation.complete",
+				ResourceType: "secret-rotation-request", ResourceID: rotationRequestID,
+				Outcome: "success", RequestID: requestID}); err != nil {
+				return Secret{}, ErrUnavailable
+			}
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Secret{}, ErrUnavailable
 	}
@@ -330,6 +361,15 @@ func (s *Service) DeleteSecret(ctx context.Context, principalID, orgID, projectI
 	}
 	if command.RowsAffected() != 1 {
 		return ErrNotFound
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM secret_rotation_policies WHERE organization_id=$1 AND project_id=$2
+		AND environment_id=$3 AND secret_id=$4`, orgID, projectID, environmentID, secretID); err != nil {
+		return ErrUnavailable
+	}
+	if _, err := tx.Exec(ctx, `UPDATE secret_rotation_requests SET status='cancelled'
+		WHERE organization_id=$1 AND project_id=$2 AND environment_id=$3 AND secret_id=$4 AND status='pending'`,
+		orgID, projectID, environmentID, secretID); err != nil {
+		return ErrUnavailable
 	}
 	if err := s.audit.AppendInTransaction(ctx, tx, audit.Event{
 		Organization: orgID, ActorType: "human", ActorID: principalID, Action: "secret.delete",

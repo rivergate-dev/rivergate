@@ -1,12 +1,14 @@
-.PHONY: help dev-init root-keygen audit-keygen bootstrap-admin recovery-activate recovery-deactivate up down logs migrate test test-go test-frontend test-integration lint build clean
+.PHONY: help dev-init root-keygen root-key-rotate audit-keygen bootstrap-admin recovery-activate recovery-deactivate up down logs migrate test test-go test-frontend test-integration lint build clean
 
 GOCACHE ?= $(CURDIR)/.cache/go-build
+OPERATOR_ID ?= local-operator
 export GOCACHE
 
 help:
 	@printf '%s\n' \
 	  'make dev-init          Generate local-only development credentials' \
 	  'make root-keygen       Generate a local root key version' \
+	  'make root-key-rotate   Start audited rewrapping after activating a new root version' \
 	  'make audit-keygen      Generate the local audit checkpoint signing key' \
 	  'make bootstrap-admin   Create the one-time local bootstrap administrator' \
 	  'make recovery-activate Activate bounded operator recovery (default 15m, max 1h)' \
@@ -24,6 +26,9 @@ dev-init:
 
 root-keygen:
 	go run ./cmd/root-keygen --key-dir .dev/secrets/root-keys --version 1 --activate
+
+root-key-rotate:
+	RIVERGATE_ENV=development DATABASE_HOST=127.0.0.1 DATABASE_PORT=5432 DATABASE_NAME=rivergate DATABASE_USER=rivergate DATABASE_PASSWORD_FILE=$(CURDIR)/.dev/secrets/database_password DATABASE_SSLMODE=disable go run ./cmd/root-key-rotate --key-dir .dev/secrets/root-keys --operator $(OPERATOR_ID)
 
 audit-keygen:
 	go run ./cmd/audit-keygen --key-file .dev/secrets/audit_signing_key
@@ -75,7 +80,7 @@ lint:
 	cd dashboard && npm run lint
 
 build:
-	go build ./cmd/server ./cmd/worker ./cmd/migrate ./cmd/audit-keygen ./cmd/root-keygen ./cmd/bootstrap-admin ./cmd/recovery-admin
+	go build ./cmd/server ./cmd/worker ./cmd/migrate ./cmd/audit-keygen ./cmd/root-keygen ./cmd/root-key-rotate ./cmd/bootstrap-admin ./cmd/recovery-admin
 	mkdir -p bin
 	go build -trimpath -o bin/rivergate ./cmd/rivergate
 	cd dashboard && npm run build

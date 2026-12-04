@@ -102,6 +102,7 @@ func TestDynamicCredentialLeaseLifecycleAndExpiry(t *testing.T) {
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cleanupCancel()
+		_, _ = db.Exec(cleanupCtx, `DELETE FROM key_hierarchy_rotation_jobs WHERE organization_id=$1`, orgID)
 		_, _ = db.Exec(cleanupCtx, `DELETE FROM dynamic_credential_operations WHERE lease_id IN (SELECT lease_id FROM dynamic_secret_leases WHERE organization_id=$1)`, orgID)
 		_, _ = db.Exec(cleanupCtx, `DELETE FROM dynamic_secret_leases WHERE organization_id=$1`, orgID)
 		_, _ = db.Exec(cleanupCtx, `DELETE FROM dynamic_credential_providers WHERE organization_id=$1`, orgID)

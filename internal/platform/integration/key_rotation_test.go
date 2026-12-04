@@ -60,6 +60,7 @@ func TestProjectKeyRotationRewrapsHistoricalDEKs(t *testing.T) {
 	cleanup := func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cleanupCancel()
+		_, _ = db.Exec(cleanupCtx, `DELETE FROM key_hierarchy_rotation_jobs WHERE organization_id=$1`, orgID)
 		_, _ = db.Exec(cleanupCtx, `DELETE FROM project_key_rotation_jobs WHERE organization_id=$1`, orgID)
 		_, _ = db.Exec(cleanupCtx, `DELETE FROM secret_versions WHERE organization_id=$1`, orgID)
 		_, _ = db.Exec(cleanupCtx, `DELETE FROM secrets WHERE organization_id=$1`, orgID)
@@ -195,6 +196,42 @@ func TestProjectKeyRotationRewrapsHistoricalDEKs(t *testing.T) {
 	}
 	if string(plaintext) != "integration-only-secret" {
 		t.Fatal("secret plaintext changed during project key rotation")
+	}
+	clear(plaintext)
+	actor.RequestID = requestPrefix + "-organization-rotation-start"
+	organizationJob, err := keys.StartOrganizationKEKRotation(ctx, orgID, actor)
+	if err != nil {
+		t.Fatalf("start organization KEK rotation: %v", err)
+	}
+	for organizationJob.Status != "completed" {
+		worked, err := keys.ProcessKeyHierarchyRotationBatch(ctx)
+		if err != nil {
+			t.Fatalf("process organization KEK rotation batch: worked=%v err=%v", worked, err)
+		}
+		organizationJob, err = keys.GetHierarchyRotation(ctx, "organization", orgID, organizationJob.ID)
+		if err != nil {
+			t.Fatalf("read organization KEK rotation status: %v", err)
+		}
+		if !worked && organizationJob.Status != "completed" {
+			select {
+			case <-ctx.Done():
+				t.Fatalf("organization KEK rotation did not complete: %#v", organizationJob)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}
+	if organizationJob.Processed == 0 {
+		t.Fatal("organization rotation did not rewrap the project key")
+	}
+	if err := keys.WithProjectKeyVersion(ctx, orgID, projectID, newRef, func(projectKey []byte, _ keymanagement.Reference) error {
+		var decryptErr error
+		plaintext, decryptErr = cryptography.Decrypt(envelope, resource, projectKey, newRef.ID, newRef.Version)
+		return decryptErr
+	}); err != nil {
+		t.Fatalf("decrypt historical version after organization KEK rotation: %v", err)
+	}
+	if string(plaintext) != "integration-only-secret" {
+		t.Fatal("organization KEK rotation changed secret plaintext")
 	}
 	clear(plaintext)
 	if err := auditStore.VerifyOrganization(ctx, orgID); err != nil {

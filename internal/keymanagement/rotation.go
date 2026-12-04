@@ -40,6 +40,12 @@ func (s *Service) StartProjectKeyRotation(ctx context.Context, organizationID, p
 		return RotationJob{}, errors.New("begin project key rotation")
 	}
 	defer rollbackOnError(tx, &resultErr)
+	if err := lockScope(ctx, tx, "organization-kek", organizationID, ""); err != nil {
+		return RotationJob{}, err
+	}
+	if err := s.validateActiveRootKey(ctx, tx); err != nil {
+		return RotationJob{}, err
+	}
 	if err := lockScope(ctx, tx, "project-key", organizationID, projectID); err != nil {
 		return RotationJob{}, err
 	}

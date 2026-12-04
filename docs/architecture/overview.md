@@ -1,12 +1,12 @@
 # Rivergate architecture overview
 
-**Status:** Phase 1 and Phase 3 core implementation and developer-reported verification are complete. Phase 2 includes the revised local-password-first, administrator-configured OIDC and bounded recovery implementation, but sign-off remains open pending manual smoke and independent review. Phase 4 API, CLI, SDK and auth-flow implementation is present; manual verification remains pending. Phase 5 checks were developer-reported passing; browser workflow review remains open. Phase 6 project-key rotation's unit/integration/build checks were developer-reported passing on 2026-12-04, with manual recovery review open. The dynamic PostgreSQL credential provider and lease changes are in progress and have not yet been tested.
+**Status:** Phase 1 and Phase 3 core implementation and developer-reported verification are complete. Phase 2 includes the revised local-password-first, administrator-configured OIDC and bounded recovery implementation, but sign-off remains open pending manual smoke and independent review. Phase 4 API, CLI, SDK and auth-flow implementation is present; manual verification remains pending. Phase 5 checks were developer-reported passing; browser workflow review remains open. Phase 6 project-key rotation's checks were developer-reported passing on 2026-12-04, with manual recovery review open. New root/organization rewrap and scheduled static-secret replacement workflows, plus the dynamic PostgreSQL credential provider, need developer-run checks and manual operational review.
 
 ## Product shape
 
-Rivergate is a modular Go monolith with a stateless HTTP API and a worker process. Both use the same internal packages and PostgreSQL schema. The React/TypeScript dashboard uses the public API for browser authentication, organization and resource workflows, secret/version operations, access management, key metadata, audit events and live health. The Go CLI and SDK are independent clients of the public versioned API. The worker runs signed audit checkpoints, project-key rotation batches, and dynamic credential expiry/revocation polls. The Kubernetes Operator is future work.
+Rivergate is a modular Go monolith with a stateless HTTP API and a worker process. Both use the same internal packages and PostgreSQL schema. The React/TypeScript dashboard uses the public API for browser authentication, organization and resource workflows, secret/version operations, access management, key metadata, audit events and live health. The Go CLI and SDK are independent clients of the public versioned API. The worker runs signed audit checkpoints, project and hierarchy key rotation batches, static-secret replacement request scheduling, and dynamic credential expiry/revocation polls. The Kubernetes Operator is future work.
 
-PostgreSQL is the durable source of truth for tenant and identity metadata, encrypted secret versions, wrapped data keys, rotation job state, dynamic provider/lease state, and audit events. Redis currently supports dependency health and short-lived OIDC flow state; it does not deliver background jobs. Rotation and lease-expiry workers poll PostgreSQL directly; a general outbox and Redis Streams dispatcher remain later capabilities. Root key material is held by the configured key provider, never in PostgreSQL or Redis; provider connection configuration is encrypted with a DEK wrapped by the organization's KEK.
+PostgreSQL is the durable source of truth for tenant and identity metadata, encrypted secret versions, wrapped data keys, rotation job/schedule state, dynamic provider/lease state, and audit events. Redis currently supports dependency health and short-lived OIDC flow state; it does not deliver background jobs. Rotation and lease-expiry workers poll PostgreSQL directly; a general outbox and Redis Streams dispatcher remain later capabilities. Root key material is held by the configured key provider, never in PostgreSQL or Redis; provider connection configuration is encrypted with a DEK wrapped by the organization's KEK.
 
 ```mermaid
 flowchart LR
@@ -40,14 +40,14 @@ Internal key management protects Rivergate-stored secret data. Customer-facing K
 |---|---|---|
 | `identity` | local first-run administrator/password-change flow, administrator-managed OIDC, sessions, principal-bound API tokens, identity-to-tenant/role mapping | secret decryption; independent machine identities are deferred |
 | `authorization` | policy evaluation and resource/action decisions | UI-only enforcement |
-| `secrets` | organization, project, environment, policy, secret metadata, immutable versions, retrieval and rollback use cases | root key material |
+| `secrets` | organization, project, environment, policy, secret metadata, immutable versions, retrieval, rollback, and scheduled replacement requests | root key material; external credential mutation without an approved provider |
 | `cryptography` | AEAD, envelope format, AAD encoding, crypto metadata validation | HTTP, SQL or tenant policy |
-| `keymanagement` | key metadata and hierarchy service; resumable project-key DEK rewrap | secret API transport; root/organization rotation and key retirement |
+| `keymanagement` | key metadata and hierarchy service; resumable project/org/root rewrap | secret API transport; key retirement |
 | `dynamiccredentials` | PostgreSQL credential provider contract, encrypted provider configuration, durable lease lifecycle and expiry/revoke worker | general KMS API, additional providers, raw credentials at rest |
 | `keyprovider` | local root-key custody and wrap/unwrap adapter | plaintext root-key persistence in PostgreSQL or Redis |
 | `audit` | durable security events and integrity proofs | operational logs as audit source |
 | `platform` | config, PostgreSQL/Redis clients, migrations, HTTP middleware and health | domain policy decisions |
-| `server`, `worker` | process composition and lifecycle; worker health/checkpoint execution | domain rules or a claim of job processing |
+| `server`, `worker` | process composition and lifecycle; worker health, checkpoints, key rewraps, lease expiry, and scheduled replacement requests | domain rules or a claim of job processing |
 
 Domain packages depend on interfaces, not concrete adapters. `cryptography` remains independent of `secrets`, SQL, and HTTP. Composition happens in `cmd/server` and `cmd/worker`. Keep shared packages internal initially; extract only after a real deployment boundary is justified.
 

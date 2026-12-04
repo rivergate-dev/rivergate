@@ -47,9 +47,10 @@ type KeyRecord struct {
 }
 
 type Service struct {
-	pool  *pgxpool.Pool
-	root  keyprovider.Provider
-	audit *audit.PostgresStore
+	pool              *pgxpool.Pool
+	root              keyprovider.Provider
+	audit             *audit.PostgresStore
+	rootStateRequired bool
 }
 
 func NewService(pool *pgxpool.Pool, root keyprovider.Provider, auditStore *audit.PostgresStore) (*Service, error) {
@@ -69,6 +70,9 @@ func (s *Service) CreateOrganizationKEK(ctx context.Context, organizationID stri
 	}
 	defer rollbackOnError(tx, &resultErr)
 	if err := lockScope(ctx, tx, "organization-kek", organizationID, ""); err != nil {
+		return Reference{}, err
+	}
+	if err := s.validateActiveRootKey(ctx, tx); err != nil {
 		return Reference{}, err
 	}
 	version, err := nextVersion(ctx, tx, organizationID, "", "organization_kek")
@@ -116,6 +120,37 @@ func (s *Service) CreateOrganizationKEK(ctx context.Context, organizationID stri
 	return keyRef, nil
 }
 
+func (s *Service) validateActiveRootKey(ctx context.Context, tx pgx.Tx) error {
+	if !s.rootStateRequired {
+		return nil
+	}
+	active := s.root.ActiveKey()
+	var configuredID string
+	var configuredVersion uint32
+	if err := tx.QueryRow(ctx, `SELECT key_id,key_version FROM root_key_state WHERE singleton=TRUE FOR SHARE`).Scan(&configuredID, &configuredVersion); err != nil ||
+		configuredID != active.ID || configuredVersion != active.Version {
+		return errors.New("active root key differs from the recorded deployment root")
+	}
+	return nil
+}
+
+// validateReadRootKey rejects requests from a process whose configured root
+// version no longer matches the deployment state. It runs in the same
+// metadata snapshot used to select the wrapped key.
+func (s *Service) validateReadRootKey(ctx context.Context, tx pgx.Tx) error {
+	if !s.rootStateRequired {
+		return nil
+	}
+	active := s.root.ActiveKey()
+	var configuredID string
+	var configuredVersion uint32
+	if err := tx.QueryRow(ctx, `SELECT key_id,key_version FROM root_key_state WHERE singleton=TRUE`).Scan(&configuredID, &configuredVersion); err != nil ||
+		configuredID != active.ID || configuredVersion != active.Version {
+		return errors.New("active root key differs from the recorded deployment root")
+	}
+	return nil
+}
+
 // WithOrganizationKEK exposes active organization key material only for the
 // duration of the callback and clears it when the callback returns.
 func (s *Service) WithOrganizationKEK(ctx context.Context, organizationID string, use func([]byte, Reference) error) error {
@@ -140,6 +175,10 @@ func (s *Service) withOrganizationKEK(ctx context.Context, organizationID string
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return errors.New("begin organization key read")
+	}
+	if err := s.validateReadRootKey(ctx, tx); err != nil {
+		_ = tx.Rollback(ctx)
+		return ErrKeyUnavailable
 	}
 	var record KeyRecord
 	if requested == nil {
@@ -179,6 +218,12 @@ func (s *Service) CreateProjectKey(ctx context.Context, organizationID, projectI
 		return Reference{}, fmt.Errorf("begin project key creation: %w", err)
 	}
 	defer rollbackOnError(tx, &resultErr)
+	if err := lockScope(ctx, tx, "organization-kek", organizationID, ""); err != nil {
+		return Reference{}, err
+	}
+	if err := s.validateActiveRootKey(ctx, tx); err != nil {
+		return Reference{}, err
+	}
 	if err := lockScope(ctx, tx, "project-key", organizationID, projectID); err != nil {
 		return Reference{}, err
 	}
@@ -260,6 +305,9 @@ func (s *Service) withProjectKey(ctx context.Context, organizationID, projectID 
 			rollbackOnError(tx, &resultErr)
 		}
 	}()
+	if err := s.validateReadRootKey(ctx, tx); err != nil {
+		return ErrKeyUnavailable
+	}
 	var projectRecord KeyRecord
 	query := `SELECT key_id, key_version, organization_id, COALESCE(project_id, ''), key_type,
 		status, parent_key_id, parent_key_version, wrapped_key FROM key_records

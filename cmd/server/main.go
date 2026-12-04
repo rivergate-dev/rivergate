@@ -64,10 +64,6 @@ func run() error {
 			logger.Error("close Redis client", "error", err)
 		}
 	}()
-	auth, err := identity.NewAuthHandler(ctx, cfg, db, cache, rootKeys)
-	if err != nil {
-		return errors.New("configure human authentication")
-	}
 	auditStore, err := audit.NewPostgresStore(db)
 	if err != nil {
 		return errors.New("configure durable audit store")
@@ -79,6 +75,13 @@ func run() error {
 	keyService, err := keymanagement.NewService(db, rootKeys, auditStore)
 	if err != nil {
 		return errors.New("configure key management")
+	}
+	if err := keyService.EnsureRootKeyState(ctx); err != nil {
+		return errors.New("validate configured root key")
+	}
+	auth, err := identity.NewAuthHandler(ctx, cfg, db, cache, rootKeys)
+	if err != nil {
+		return errors.New("configure human authentication")
 	}
 	dynamicService, err := dynamiccredentials.NewService(db, keyService, auditStore,
 		func(providerConfig dynamiccredentials.ProviderConfig) (dynamiccredentials.Provider, error) {

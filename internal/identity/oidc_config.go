@@ -76,6 +76,12 @@ func (s *Store) SaveOIDCProvider(ctx context.Context, actorID string, config OID
 		return OIDCProviderConfig{}, errors.New("OIDC configuration version exhausted")
 	}
 	rootRef := root.ActiveKey()
+	var configuredRootID string
+	var configuredRootVersion uint32
+	if err := tx.QueryRow(ctx, `SELECT key_id,key_version FROM root_key_state WHERE singleton=TRUE FOR SHARE`).
+		Scan(&configuredRootID, &configuredRootVersion); err != nil || configuredRootID != rootRef.ID || configuredRootVersion != rootRef.Version {
+		return OIDCProviderConfig{}, errors.New("configured root key differs from the recorded deployment root")
+	}
 	childID := fmt.Sprintf("oidc-client-secret-v%d", version)
 	wrapContext := cryptography.KeyWrapContext{OrganizationID: SystemOrganization, ParentKeyID: rootRef.ID,
 		ParentKeyVersion: rootRef.Version, ChildKeyID: childID, ChildKeyVersion: version, Purpose: "oidc-client-secret"}
@@ -122,6 +128,14 @@ func (s *Store) SaveOIDCProvider(ctx context.Context, actorID string, config OID
 func (s *Store) LoadOIDCProvider(ctx context.Context, root keyprovider.Provider) (storedOIDCProvider, error) {
 	if root == nil {
 		return storedOIDCProvider{}, ErrOIDCNotConfigured
+	}
+	activeRoot := root.ActiveKey()
+	var configuredRootID string
+	var configuredRootVersion uint32
+	if err := s.pool.QueryRow(ctx, `SELECT key_id,key_version FROM root_key_state WHERE singleton=TRUE`).
+		Scan(&configuredRootID, &configuredRootVersion); err != nil ||
+		configuredRootID != activeRoot.ID || configuredRootVersion != activeRoot.Version {
+		return storedOIDCProvider{}, errors.New("configured root key differs from the recorded deployment root")
 	}
 	var provider storedOIDCProvider
 	var rootID string

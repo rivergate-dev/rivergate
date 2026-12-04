@@ -1,6 +1,6 @@
 # Key lifecycle, custody and recovery procedures
 
-**Status:** Phase 2 foundation is implemented. Phase 6 project-key rotation checks were developer-reported passing on 2026-12-04; manual recovery verification remains pending. The first PostgreSQL dynamic credential provider with lease renewal/expiry is implemented; its automated checks and manual target/recovery review are pending. Root/organization key rotation, DEK compromise re-encryption, key retirement, external KMS/HSM providers and scheduled rotation policies for stored static secrets remain future work. Independent security review is still pending.
+**Status:** Phase 2 foundation is implemented. Phase 6 now contains project, organization and root rewrap workflows, a PostgreSQL dynamic-credential lease provider, and a worker-backed schedule for requesting replacement static secret versions. This turn's changes have not been tested. Manual rotation, recovery, provider-target and restart exercises remain pending, as does independent security review. DEK-compromise re-encryption, automatic retirement, additional credential-provider integrations, external KMS/HSM adapters and customer-facing KMS APIs are not implemented.
 
 ## Hierarchy and separation
 
@@ -48,20 +48,13 @@ All rotations use durable jobs with IDs/cursors only, bounded batches, leases, i
 
 ### Root key rotation
 
-1. Create new root key version and securely provision it to all authorized instances and recovery storage.
-2. Verify all instances recognize old and new versions.
-3. Rewrap every organization KEK under the new root version in resumable batches. Leave project keys and secret ciphertext untouched.
-4. Verify old/new unwrap parity for every organization key and compare expected counts; append audit events and export checkpoint.
-5. Mark new root active for future organization-key wraps. Retain old root for backups/restore points and any organization KEKs not yet migrated.
-6. After backup retention and restore exercises no longer require the old version, retire it by policy. Destroy recovery copies only through separately authorized key destruction procedure and audit the action.
+The operator CLI pins the database to one active root ID/version. An operator must first back up the current key directory, generate a new immutable root version with `go run ./cmd/root-keygen --key-dir <protected-dir> --version <n> --activate`, and verify protected recovery copies of both old and new versions. Stop API and worker processes before changing database state. Run `go run ./cmd/root-key-rotate --key-dir <protected-dir> --operator <operator-id>` while the new version is active. This records the new root state and an audited durable rewrap job. Restart API and worker with the keyring containing both versions; startup validates the active reference, and the worker rewraps organization KEKs and the persisted OIDC config DEK in bounded transactions. Use `--job <job-id>` to inspect progress. Keep the old version available for Redis OIDC flows (up to ten minutes), database backups and recovery points. Never automatically delete old key files.
+
+The root key change is not atomically simultaneous with every process. The required maintenance window and stopped API/worker are part of the safety contract. A deployment with stale processes still running is unsupported; do not start the job under live traffic.
 
 ### Organization KEK rotation
 
-1. Create new organization KEK version protected by the active root/provider version.
-2. Rewrap every project encryption key in that organization under the new KEK, leaving DEKs and secret ciphertext unchanged.
-3. Verify each project key, version count and representative secret decrypt under the new hierarchy; export audit checkpoint.
-4. Activate the new org KEK for future project key wraps and retain the old org KEK for incomplete jobs/backup points.
-5. Retire old version only after all dependencies and required restore points are covered.
+An organization key manager starts rotation through the authenticated organization key-rotation API. Rivergate creates and activates a fresh organization KEK under the active root, retains the old KEK, and creates an audited durable job. The worker rewraps project keys and dynamic-provider configuration DEKs that reference the prior KEK, leaving secret ciphertext and per-version DEKs unchanged. New project keys and provider configurations use the new active KEK. Check the job status endpoint until completion, then verify secret decryptability and provider configuration loading. Historical wrapping keys remain retained for backup and recovery; retirement is not automated. See [ADR-0012](../decisions/0012-hierarchical-key-rotation.md).
 
 ### Project encryption key rotation
 
@@ -71,7 +64,11 @@ Before starting, create and verify a database backup and confirm root-key recove
 
 ### Dynamic PostgreSQL credential rotation and expiry
 
-The first provider creates leased PostgreSQL login roles that inherit a selected restricted base role. Renewal replaces the password, terminates existing role sessions, and resets the expiry. Revocation disables login, clears the password, removes the base-role membership, and terminates active sessions. A PostgreSQL-backed worker processes expired leases and retries provider failures. Provider and lease state contains no plaintext generated password; audit events commit with Rivergate state transitions before the API returns a new password. The provider and operational boundaries are defined in [ADR-0011](../decisions/0011-postgresql-dynamic-credential-leases.md) and [the target setup guide](../operations/postgres-dynamic-credential-provider.md). Automated checks and manual recovery tests are pending developer verification. This does not rotate static secret values or schedule their replacement.
+The first provider creates leased PostgreSQL login roles that inherit a selected restricted base role. Renewal replaces the password, terminates existing role sessions, and resets the expiry. Revocation disables login, clears the password, removes the base-role membership, and terminates active sessions. A PostgreSQL-backed worker processes expired leases and retries provider failures. Provider and lease state contains no plaintext generated password; audit events commit with Rivergate state transitions before the API returns a new password. The provider and operational boundaries are defined in [ADR-0011](../decisions/0011-postgresql-dynamic-credential-leases.md) and [the target setup guide](../operations/postgres-dynamic-credential-provider.md). Automated checks and manual recovery tests are pending developer verification.
+
+### Scheduled replacement of stored static values
+
+An authorized secret writer can set a per-secret interval between one hour and one year. The worker creates at most one pending, durable rotation request per secret and appends the due event in the same PostgreSQL transaction. The request contains identifiers and timestamps only. Rivergate does not generate a replacement value or modify an external account. A user or separate provider workflow must change the credential and publish a new secret version with the normal update API; that update completes the pending request and writes a completion audit event atomically. Rollback does not satisfy a due rotation. Deleting a policy or secret cancels pending requests. This schedule is a reminder/work queue, not automatic rotation of credentials outside Rivergate. See [ADR-0013](../decisions/0013-static-secret-rotation-schedules.md).
 
 ### DEK rotation / data re-encryption
 

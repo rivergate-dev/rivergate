@@ -58,6 +58,8 @@ func (h *Handler) Register(r chi.Router) {
 		api.With(h.authenticate(true)).Post("/organizations/{organization}/policies", h.grantPolicyBinding)
 		api.With(h.authenticate(true)).Delete("/organizations/{organization}/policies/{binding}", h.revokePolicyBinding)
 		api.With(h.authenticate(false)).Get("/organizations/{organization}/keys", h.listKeyMetadata)
+		api.With(h.authenticate(true)).Post("/organizations/{organization}/key-rotations", h.startOrganizationKeyRotation)
+		api.With(h.authenticate(false)).Get("/organizations/{organization}/key-rotations/{job}", h.getOrganizationKeyRotation)
 		api.With(h.authenticate(false)).Get("/organizations/{organization}/audit", h.listAuditEvents)
 		api.With(h.authenticate(false)).Get("/organizations/{organization}/projects/{project}/environments", h.listEnvironments)
 		api.With(h.authenticate(true)).Post("/organizations/{organization}/projects/{project}/environments", h.createEnvironment)
@@ -74,6 +76,10 @@ func (h *Handler) Register(r chi.Router) {
 		api.With(h.authenticate(false)).Get("/organizations/{organization}/projects/{project}/environments/{environment}/secrets/{secret}/versions/{version}", h.readVersion)
 		api.With(h.authenticate(false)).Get("/organizations/{organization}/projects/{project}/environments/{environment}/secrets/{secret}/value", h.readCurrentValue)
 		api.With(h.authenticate(true)).Post("/organizations/{organization}/projects/{project}/environments/{environment}/secrets/{secret}/rollback", h.rollback)
+		api.With(h.authenticate(false)).Get("/organizations/{organization}/projects/{project}/environments/{environment}/secrets/{secret}/rotation-policy", h.getSecretRotationPolicy)
+		api.With(h.authenticate(true)).Put("/organizations/{organization}/projects/{project}/environments/{environment}/secrets/{secret}/rotation-policy", h.setSecretRotationPolicy)
+		api.With(h.authenticate(true)).Delete("/organizations/{organization}/projects/{project}/environments/{environment}/secrets/{secret}/rotation-policy", h.deleteSecretRotationPolicy)
+		api.With(h.authenticate(false)).Get("/organizations/{organization}/projects/{project}/environments/{environment}/secrets/{secret}/rotation-requests", h.listSecretRotationRequests)
 	})
 }
 

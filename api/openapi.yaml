@@ -457,6 +457,43 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/key-rotations:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+    post:
+      tags: [Organizations]
+      operationId: startOrganizationKeyRotation
+      summary: Start or resume organization KEK rewrapping
+      description: Requires organization key-management permission. Activates a new organization KEK and asynchronously rewraps retained project keys and provider configuration keys. Secret ciphertext and plaintext are unchanged; previous KEKs remain retained.
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      responses:
+        '202':
+          description: Rotation job accepted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HierarchyRotationJob' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/key-rotations/{job}:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - name: job
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [Organizations]
+      operationId: getOrganizationKeyRotation
+      summary: Read organization-key rotation status
+      responses:
+        '200':
+          description: Current rotation progress
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HierarchyRotationJob' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/organizations/{organization}/projects/{project}/key-rotations:
     parameters:
       - { $ref: '#/components/parameters/Organization' }
@@ -754,6 +791,46 @@ paths:
       responses:
         '204': { description: Secret soft-deleted }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/organizations/{organization}/projects/{project}/environments/{environment}/secrets/{secret}/rotation-policy:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - { $ref: '#/components/parameters/Environment' }
+      - { $ref: '#/components/parameters/Secret' }
+    get:
+      tags: [Secrets]
+      operationId: getSecretRotationPolicy
+      responses:
+        '200': { description: Rotation schedule, content: { application/json: { schema: { $ref: '#/components/schemas/SecretRotationPolicy' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Secrets]
+      operationId: setSecretRotationPolicy
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody: { $ref: '#/components/requestBodies/SecretRotationPolicy' }
+      responses:
+        '200': { description: Rotation schedule saved, content: { application/json: { schema: { $ref: '#/components/schemas/SecretRotationPolicy' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Secrets]
+      operationId: deleteSecretRotationPolicy
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      responses:
+        '204': { description: Rotation schedule removed and pending request cancelled }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/organizations/{organization}/projects/{project}/environments/{environment}/secrets/{secret}/rotation-requests:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - { $ref: '#/components/parameters/Environment' }
+      - { $ref: '#/components/parameters/Secret' }
+    get:
+      tags: [Secrets]
+      operationId: listSecretRotationRequests
+      responses:
+        '200': { $ref: '#/components/responses/Items' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/v1/organizations/{organization}/projects/{project}/environments/{environment}/secrets/{secret}/versions:
     parameters:
       - { $ref: '#/components/parameters/Organization' }
@@ -891,6 +968,15 @@ components:
               description: { type: string }
               tags: { type: array, items: { type: string } }
               expires_at: { type: [string, 'null'], format: date-time }
+    SecretRotationPolicy:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [interval_seconds]
+            properties:
+              interval_seconds: { type: integer, minimum: 3600, maximum: 31536000, description: Time between requests to publish a replacement secret version. }
     DynamicLease:
       required: true
       content:
@@ -959,6 +1045,46 @@ components:
         total: { type: integer, format: int64 }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
+    HierarchyRotationJob:
+      type: object
+      required: [id, scope, to_key_id, to_key_version, status, processed, total, created_at, updated_at]
+      properties:
+        id: { type: string }
+        scope: { type: string, enum: [organization] }
+        organization_id: { type: string }
+        from_key_id: { type: string }
+        from_key_version: { type: integer }
+        to_key_id: { type: string }
+        to_key_version: { type: integer }
+        status: { type: string, enum: [running, completed] }
+        processed: { type: integer, format: int64 }
+        total: { type: integer, format: int64 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
+    SecretRotationPolicy:
+      type: object
+      required: [organization_id, project_id, environment_id, secret_id, interval_seconds, next_rotation_at, enabled, updated_at]
+      properties:
+        organization_id: { type: string }
+        project_id: { type: string }
+        environment_id: { type: string }
+        secret_id: { type: string }
+        interval_seconds: { type: integer, minimum: 3600, maximum: 31536000 }
+        next_rotation_at: { type: string, format: date-time }
+        enabled: { type: boolean }
+        updated_at: { type: string, format: date-time }
+    SecretRotationRequest:
+      type: object
+      required: [id, secret_id, due_at, status, created_at]
+      properties:
+        id: { type: string }
+        secret_id: { type: string }
+        due_at: { type: string, format: date-time }
+        status: { type: string, enum: [pending, completed, cancelled] }
+        completed_version_number: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
         completed_at: { type: string, format: date-time }
     APIToken:
       type: object

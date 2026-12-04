@@ -53,8 +53,8 @@ func New(config Config) (*Provider, error) {
 	}, nil
 }
 
-func targetAllowed(host string, port int, allowed []string) bool {
-	requested := net.JoinHostPort(strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), "."), strconv.Itoa(port))
+func targetAllowed(host string, port uint16, allowed []string) bool {
+	requested := net.JoinHostPort(strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), "."), strconv.Itoa(int(port)))
 	for _, candidate := range allowed {
 		if candidate == requested {
 			return true

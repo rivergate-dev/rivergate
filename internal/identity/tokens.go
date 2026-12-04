@@ -138,7 +138,11 @@ func (s *Store) LookupAPIToken(ctx context.Context, raw string) (Session, error)
 	var status string
 	err := s.pool.QueryRow(ctx, `SELECT i.principal_id, i.issuer, i.subject, i.email, i.display_name,
 		t.expires_at, i.status FROM api_tokens t JOIN identities i USING (principal_id)
-		WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND t.expires_at > now()`, digest[:]).Scan(
+		LEFT JOIN local_credentials c USING (principal_id)
+		LEFT JOIN local_bootstrap_state bs ON bs.principal_id=c.principal_id
+		WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND t.expires_at > now()
+		AND (c.principal_id IS NULL OR (NOT c.password_change_required AND
+			(NOT c.login_disabled OR bs.recovery_active_until > now())))`, digest[:]).Scan(
 		&session.PrincipalID, &session.Issuer, &session.Subject, &session.Email, &session.Name,
 		&session.ExpiresAt, &status)
 	if err != nil || status != "active" {

@@ -1,6 +1,6 @@
 # Audit engine architecture
 
-**Status:** The audit foundation is implemented and developer-verified. Phase 2 authentication/key-management and Phase 3 core secrets management add audited login/session/bootstrap, key metadata, secret and policy mutations, and fail-closed value reads. The developer reported passing Phase 3 tests, lint, build and Compose checks. API token issuance/revocation is also transactionally audited. Independent security review, external checkpoint export and break-glass remain out of scope for this implementation.
+**Status:** The audit foundation is implemented and developer-verified. Phase 2 authentication/key-management and Phase 3 core secrets management add audited login/session/bootstrap, key metadata, secret and policy mutations, and fail-closed value reads. The developer reported passing Phase 3 tests, lint, build and Compose checks. API token issuance/revocation and the newly implemented bounded recovery activation/use/deactivation are transactionally audited; the revised authentication flow has not yet been manually exercised. Independent security review and external checkpoint export remain outstanding. No secret-read audit bypass is implemented or approved.
 
 ## Durability and fail-closed secret reads
 
@@ -8,7 +8,7 @@ PostgreSQL is the durable audit store. A successful read must not return secret 
 
 Authorization denials and failed retrievals are separate events with safe outcome codes and no value material. The event contains actor, tenant, stable resource ID, action, timestamp, outcome, request/correlation ID and bounded source metadata. It must not contain values, credential fragments, request/response bodies, private keys or access tokens.
 
-Phase 2 has no degraded mode, bypass flag, environment override, administrator exception or automatic queue-and-return behavior for secret reads when audit persistence fails. A future break-glass feature requires a separate threat model, explicit authorization scope, durable gap records, bounded operation and duration, alerts, recovery/reconciliation policy, and a new accepted ADR.
+Phase 2 has no degraded mode, bypass flag, environment override, administrator exception or automatic queue-and-return behavior for secret reads when audit persistence fails. Any future exception to this audit requirement requires a separate threat model, explicit authorization scope, durable gap records, bounded operation and duration, alerts, recovery/reconciliation policy, and a new accepted ADR.
 
 ## PostgreSQL append and hash chain
 
@@ -35,4 +35,4 @@ The migration installs mutation-rejecting triggers on event and checkpoint rows.
 
 ## Operations and limits
 
-An audit database outage makes authorized secret reads unavailable. Appends set `synchronous_commit=on` and fail closed if PostgreSQL reports `fsync=off`; production failover durability still depends on the deployment's replication policy. Alert on append failures, checkpoint worker health, oldest uncheckpointed chain head, and future export backlog. Do not report zero audit errors when instrumentation cannot determine the state. External export, retention, purge/legal-hold, production DB role separation, and a WORM-specific adapter are not implemented in this milestone. Phase 3 value endpoints use the read gate. Authentication success, logout, bootstrap issuance/claim, tenant creation/membership changes, key creation, scoped policy changes, project/environment lifecycle, and secret writes append audit events in the same PostgreSQL transaction as their state changes.
+An audit database outage makes authorized secret reads unavailable. Appends set `synchronous_commit=on` and fail closed if PostgreSQL reports `fsync=off`; production failover durability still depends on the deployment's replication policy. Alert on append failures, checkpoint worker health, oldest uncheckpointed chain head, and future export backlog. Do not report zero audit errors when instrumentation cannot determine the state. External export, retention, purge/legal-hold, production DB role separation, and a WORM-specific adapter are not implemented in this milestone. Phase 3 value endpoints use the read gate. Authentication success, logout, bootstrap and recovery events, tenant creation/membership changes, key creation, scoped policy changes, project/environment lifecycle, and secret writes append audit events in the same PostgreSQL transaction as their state changes. Recovery alert delivery is not implemented.

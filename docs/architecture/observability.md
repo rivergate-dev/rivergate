@@ -1,10 +1,10 @@
 # Observability architecture
 
-**Status:** Phase 0 proposal.
+**Status:** Phase 8 future design. Current implementation provides structured logs and liveness/readiness endpoints only. OpenTelemetry, metrics, traces, alerting, and THOTH dashboards are not implemented.
 
 ## Signals and boundaries
 
-Instrument API, worker and operator client paths with OpenTelemetry APIs/SDKs. Expose Prometheus-compatible metrics and OTLP export; use structured `slog` logs. Correlation/request IDs link application logs and audit event references, but audit remains a separate durable system. The first-party dashboard is built on a Rivergate observability API and must not require Grafana, Loki or Tempo.
+When Phase 8 starts, instrument API and worker paths with OpenTelemetry APIs/SDKs and expose Prometheus-compatible metrics and OTLP export. The current application uses structured `slog` logs and request IDs, but does not provide metrics/traces or a THOTH API. Audit remains a separate durable system. Any first-party observability dashboard must not require Grafana, Loki or Tempo.
 
 Telemetry is operational and may be sampled/retained differently from audit. It must never contain plaintext secret values, passwords, private keys, tokens, decrypted provider configs, secret request/response bodies or unbounded secret paths. Use low-cardinality labels; no organization/secret IDs as metric labels. If identifiers are needed in traces, classify and redact them and restrict access.
 
@@ -24,16 +24,16 @@ Avoid high-cardinality dimensions. Use route templates, job-kind enums, provider
 
 ## Native observability product surface
 
-The API exposes aggregated health and performance views by service, time window and bounded module category, restricted to administrators. It does not expose raw host internals, secret values, raw audit records by default, or unfiltered log streams. Alert rules are versioned defaults that operators can tune. The UI explains missing telemetry and retention gaps rather than presenting false zeroes as healthy status.
+Future native observability APIs may expose aggregated health and performance views by service, time window and bounded module category, restricted to administrators. No metrics, traces, alert rules, or THOTH operational views are currently exposed. Future UI must explain missing telemetry and retention gaps rather than presenting false zeroes as healthy status.
 
 ## Health semantics
 
-- **Liveness:** process event loop is progressing; avoids checking every dependency so a DB outage does not restart all replicas.
-- **Readiness:** this instance can safely serve the operations routed to it; reports dependency degradation and can remove API/worker from relevant traffic.
-- **Startup:** config, required migrations and key provider wiring initialized within a bounded startup window.
+- **Liveness:** current endpoint reports process liveness.
+- **Readiness:** current endpoint checks PostgreSQL and Redis availability.
+- **Startup:** no separate startup probe is implemented; deployments rely on readiness and service startup behavior.
 
 Health endpoints expose only component state and safe reason codes. Protect detailed diagnostics from unauthenticated access. Audit and telemetry exporter failures have separate policies; inability to persist required audit events blocks sensitive operations.
 
 ## Alerts and operations
 
-Alert on sustained API error/latency, database saturation, Redis outage/eviction, queue age and pending growth, worker lease churn, rotation failures/overdue work, KMS errors/throttling, audit persistence/integrity errors, disk saturation and backup/restore status. Alert payloads include request/job IDs and sanitized resource references only. Dashboard, metrics and external exporters are optional views; no external observability service is a required application dependency.
+When observability is implemented, alert on sustained API error/latency, database saturation, Redis outage, queue age, worker lease churn, rotation failures, KMS errors, audit persistence/integrity errors, disk saturation and backup/restore status as those capabilities become available. Alert payloads include request/job IDs and sanitized resource references only. No external observability service is currently required by the application.

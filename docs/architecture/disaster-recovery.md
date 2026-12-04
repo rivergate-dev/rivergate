@@ -1,10 +1,10 @@
 # Disaster recovery architecture
 
-**Status:** Revised Phase 0 architecture. Customer-specific RPO/RTO targets remain deployment inputs and must be defined before production.
+**Status:** Future operational design; backup/restore automation and a recovery catalog are not implemented. Customer-specific RPO/RTO targets remain deployment inputs and must be defined before production.
 
 ## Recoverable state
 
-PostgreSQL contains tenant metadata, encrypted secret-version envelopes, wrapped organization/project keys, key references, policy, job/outbox state, audit records/checkpoints and recovery catalog. Redis contains reconstructible cache and queue delivery state; it is not a required backup source for durable jobs. Local root-key versions and audit checkpoint signing-key versions are held outside PostgreSQL and Redis. A database backup without the required local root/provider keys and signing trust material is incomplete.
+PostgreSQL currently contains tenant and identity metadata, encrypted secret-version envelopes, wrapped organization/project keys, key references, policies, audit records and checkpoints. It does not currently contain durable job/outbox state or a recovery catalog. Redis currently contains short-lived OIDC flow state; it is not a backup source for durable data. Local root-key versions and audit checkpoint signing-key versions are held outside PostgreSQL and Redis. A database backup without the required local root/provider keys and signing trust material is incomplete.
 
 The hierarchy is root key → organization KEK → project encryption key → unique per-version DEK → ciphertext. Organization and project keys are persisted only in wrapped form. The separately protected audit signing key is not derived from or reused as a data-encryption key. Kubernetes CRDs and target Secrets require a separate cluster recovery plan; target Secret backups contain sensitive plaintext.
 
@@ -15,7 +15,7 @@ The hierarchy is root key → organization KEK → project encryption key → un
 - **Provider state:** for future KMS/HSM adapters, preserve key IDs, versions, policy/configuration, administrative recovery contacts and provider-native recovery settings. A provider key deleted or disabled may make all child records inaccessible.
 - **Audit signing keys:** back up or recover signing key versions independently from data-encryption root keys. Preserve public verification keys and exported signed checkpoints outside the Rivergate database. A checkpoint stored only in the database cannot prove that the entire checkpoint tail was not deleted.
 - **Configuration:** preserve non-secret deployment/config versions and key references separately from secret material. Protect provider credentials through the external secret system.
-- **Redis:** persistence can speed restart but is not the only job recovery mechanism. Rebuild streams from PostgreSQL outbox/reconciliation.
+- **Redis:** current short-lived OIDC state is disposable and users can restart authentication. Durable queue recovery will be specified when job/outbox processing is implemented.
 - **Kubernetes:** back up CRDs and deployment configuration; Kubernetes Secret backup is plaintext-sensitive and must be encrypted, access-controlled and retention-bounded.
 
 Backups and key recovery copies must have separate access controls, integrity verification, retention and restore procedures. Operators must test recovering both the database and keys together. Store sanitized restore exercise metadata in the recovery catalog and export evidence outside the same failure domain.
@@ -28,10 +28,10 @@ Backups and key recovery copies must have separate access controls, integrity ve
 4. Verify key hierarchy on a sample across organizations and projects: root unwraps organization KEKs; organization KEKs unwrap project keys; project keys unwrap DEKs; AES-GCM tags and AAD validate. Never expose traffic until this passes.
 5. Verify audit chains against the latest independently retained signed checkpoints. Report missing, altered or uncheckpointed ranges; do not silently reset or regenerate the chain. Re-establish checkpoint signing access separately.
 6. Restore/rotate identity-provider and service credentials. Revoke credentials suspected compromised in the incident.
-7. Rebuild Redis operational structures from PostgreSQL outbox/job rows and expire stale leases.
-8. Start workers paused or in reconciliation mode. Inspect external side effects and uncertain operations, then resume idempotently.
-9. Restore dashboard/operator connectivity and validate a non-production workload sync before broad traffic resumes.
-10. Record actual recovery point/time, integrity results, key versions restored, data gaps, unresolved jobs and customer notifications.
+7. Recreate Redis connectivity; outstanding OIDC login attempts can be restarted.
+8. The current worker can resume signed audit checkpoint processing. A future job runner must add paused/reconciliation behavior before that architecture applies.
+9. Restore API and dashboard connectivity and validate authentication and secret access in an isolated environment before broad traffic resumes.
+10. Record actual recovery point/time, integrity results, key versions restored, data gaps, and customer/operator notifications.
 
 ## Key loss
 
@@ -50,4 +50,4 @@ If a required root key version is permanently lost and no valid recovery copy/pr
 
 ## Verification and targets
 
-Production deployments define and publish RPO, RTO, backup retention, geographic scope, failover ownership, key recovery custodians, checkpoint cadence, external checkpoint destination, and customer/operator responsibilities. Perform scheduled isolated restores covering database, local/provider key recovery, audit checkpoint verification and worker reconciliation. A backup job marked successful is not sufficient evidence. An independent reviewer should witness at least one recovery/key ceremony before production claims are made.
+Before production claims, deployments must define and publish RPO, RTO, backup retention, geographic scope, failover ownership, key recovery custodians, checkpoint cadence, external checkpoint destination, and customer/operator responsibilities. The repository does not yet automate or demonstrate scheduled full restores. Perform and record isolated exercises covering database restore, local/provider key recovery and audit checkpoint verification. A backup job marked successful is not sufficient evidence; independent review is required before production claims.

@@ -35,9 +35,10 @@ type FlowStore struct {
 }
 
 type FlowCredentials struct {
-	State    string
-	Nonce    string
-	Verifier string
+	State           string
+	Nonce           string
+	Verifier        string
+	ProviderVersion uint32
 }
 
 type encryptedFlow struct {
@@ -52,6 +53,7 @@ type flowPayload struct {
 	Nonce              string `json:"nonce"`
 	Verifier           string `json:"verifier"`
 	BrowserBindingHash string `json:"browser_binding_hash"`
+	ProviderVersion    uint32 `json:"provider_version"`
 }
 
 func NewFlowStore(cache FlowCache, root keyprovider.Provider) (*FlowStore, error) {
@@ -62,6 +64,10 @@ func NewFlowStore(cache FlowCache, root keyprovider.Provider) (*FlowStore, error
 }
 
 func (s *FlowStore) Create(ctx context.Context, browserBinding string, ttl time.Duration) (FlowCredentials, error) {
+	return s.CreateForProvider(ctx, browserBinding, ttl, 0)
+}
+
+func (s *FlowStore) CreateForProvider(ctx context.Context, browserBinding string, ttl time.Duration, providerVersion uint32) (FlowCredentials, error) {
 	if !validOpaque(browserBinding) || ttl <= 0 || ttl > maxOIDCFlowTTL {
 		return FlowCredentials{}, errors.New("invalid OIDC flow parameters")
 	}
@@ -79,7 +85,7 @@ func (s *FlowStore) Create(ctx context.Context, browserBinding string, ttl time.
 	}
 	stateHash := hashHex(state)
 	payload, err := json.Marshal(flowPayload{
-		Nonce: nonce, Verifier: verifier, BrowserBindingHash: hashHex(browserBinding),
+		Nonce: nonce, Verifier: verifier, BrowserBindingHash: hashHex(browserBinding), ProviderVersion: providerVersion,
 	})
 	if err != nil {
 		return FlowCredentials{}, errors.New("encode OIDC flow")
@@ -117,7 +123,7 @@ func (s *FlowStore) Create(ctx context.Context, browserBinding string, ttl time.
 	if err != nil || !stored {
 		return FlowCredentials{}, ErrOIDCFlowUnavailable
 	}
-	return FlowCredentials{State: state, Nonce: nonce, Verifier: verifier}, nil
+	return FlowCredentials{State: state, Nonce: nonce, Verifier: verifier, ProviderVersion: providerVersion}, nil
 }
 
 // Consume atomically deletes the flow before decoding it, so replay cannot retry a callback.
@@ -168,7 +174,7 @@ func (s *FlowStore) Consume(ctx context.Context, state, browserBinding string) (
 	if subtle.ConstantTimeCompare([]byte(payload.BrowserBindingHash), []byte(wantBinding)) != 1 {
 		return FlowCredentials{}, ErrOIDCFlowUnavailable
 	}
-	return FlowCredentials{State: state, Nonce: payload.Nonce, Verifier: payload.Verifier}, nil
+	return FlowCredentials{State: state, Nonce: payload.Nonce, Verifier: payload.Verifier, ProviderVersion: payload.ProviderVersion}, nil
 }
 
 func randomOpaque(size int) (string, error) {

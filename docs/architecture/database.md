@@ -1,31 +1,36 @@
 # Database architecture
 
-**Status:** Revised design. Phase 2 implements identity, organization membership, policy binding, session, bootstrap credential, key metadata and audit tables. Migrations `000005_core_secrets.sql` and `000006_secret_access_policies.sql` implement tenant-scoped project, environment, secret, immutable encrypted-version tables, and resource-scoped access policies.
+**Status:** Implemented through migration `000009_local_bootstrap_oidc.sql`. The schema includes OIDC identity, organization membership, policy binding, session, key metadata, audit, local credential/rate limit, bounded recovery and encrypted provider configuration tables. Migration `000008_retire_legacy_bootstrap_token.sql` removes the obsolete one-time OIDC-claim bootstrap table. Migrations `000005_core_secrets.sql` and `000006_secret_access_policies.sql` implement tenant-scoped project, environment, secret, immutable encrypted-version tables, and resource-scoped access policies.
 
 ## Principles
 
-PostgreSQL is the durable source of truth. pgx is the application driver and migrations are ordered, immutable SQL files applied by a one-shot migration job. Store all secret values as authenticated ciphertext plus a wrapped per-version DEK. Never put plaintext values, private keys, password fields, bearer tokens, or raw KMS credentials in application tables. PostgreSQL metadata still reveals names, paths, access patterns and ciphertext lengths; restrict and document that exposure.
+PostgreSQL is the durable source of truth. pgx is the application driver and migrations are ordered, immutable SQL files applied by a one-shot migration job. Store all secret values as authenticated ciphertext plus a wrapped per-version DEK. Never put plaintext passwords, private keys, bearer tokens, OIDC client secrets, or raw KMS credentials in application tables. Password verifiers and encrypted OIDC provider secret envelopes may be persisted. PostgreSQL metadata still reveals names, paths, access patterns and ciphertext lengths; restrict and document that exposure.
 
 Use UUID identifiers (random UUIDv4 or UUIDv7 after compatibility review) and UTC `timestamptz`. Tenant-bearing rows include `organization_id`; use composite foreign keys to prevent accidental cross-tenant relationships. Avoid case-insensitive display names as identity. Slugs are unique within their parent and paths are normalized by the service before persistence.
 
 ## Proposed logical schema
 
-The list is conceptual; normalize only where it supports constraints and access patterns.
+The list separates schema already present in migrations from future design concepts. Normalize only where it supports constraints and access patterns. The current migrations do not create the future-only tables called out below.
 
 Migration `000005_core_secrets.sql` implements the Phase 3 `projects`, `environments`, `secrets`, and `secret_versions` tables. Migration `000006_secret_access_policies.sql` enables secret-scope policy bindings and enforces organization-unique environment and secret IDs. Tenant ownership is carried through composite keys/foreign keys; the current version pointer is a deferred composite foreign key so a new secret and its first version can be committed atomically with the audit event.
 
 Migration `000007_api_tokens.sql` implements principal-bound personal API tokens for Phase 4. The older conceptual `machine_identities` and `access_tokens` rows below describe a separate future machine credential model; they are not the Phase 4 user-token schema.
 
+Current migrations also create audit heads/events/checkpoints, key metadata, local bootstrap and recovery state, and encrypted OIDC provider configuration. `teams`, machine identity/access token tables, rotation policies, jobs, outbox events, dynamic secret leases, integrations, recovery catalog metadata, and general idempotency records below are future schema concepts only.
+
 | Table | Important columns and invariants |
 |---|---|
 | `organizations` | `organization_id`, unique `slug`, `display_name`, state, timestamps |
 | `identities` | exact unique `(issuer, subject)`, principal ID, mutable email/name claims, active/disabled state |
+| `local_credentials` | bootstrap principal, Argon2id verifier with encoded parameters, `password_change_required`, changed/disabled timestamps; never plaintext or reversible password material |
+| `oidc_provider_configs` | singleton version, issuer, client ID, exact callback URL, encrypted client-secret envelope and wrapped per-config DEK; no plaintext client secret |
+| `local_bootstrap_state` | bootstrap principal, OIDC-admin handoff timestamp, recovery expiry/operator label; singleton setup state |
+| `local_login_limits` | hashed account/source buckets, attempt window and counter; no raw username or source address |
 | `organization_memberships` | `(organization_id,principal_id)` unique, role/status, tenant and identity FKs |
-| `system_role_bindings` | initial `system_admin` grant from one-time bootstrap; no secret-value permission |
+| `system_role_bindings` | audited `system_admin` grant, first OIDC administrator explicitly handed off by the local bootstrap administrator; no secret-value permission |
 | `policy_bindings` | organization/project/environment/secret scoped principal role bindings; child resources inherit parent bindings; default-deny action policy |
 | `auth_sessions` | SHA-256 session and CSRF verifiers, identity, expiry and revocation; no raw browser token |
 | `api_tokens` | principal-bound token ID, SHA-256 verifier, name, expiry and revocation; raw bearer token is returned once and never stored |
-| `bootstrap_credentials` | singleton one-time token SHA-256 verifier, expiry and consumption metadata; no raw credential |
 | `teams`, `team_memberships` | organization-scoped team identity and membership |
 | `projects` | `id`, `organization_id`, slug, state; `UNIQUE(organization_id,id)` and scoped slug uniqueness |
 | `environments` | `id`, org/project IDs, slug, policy settings; composite FK `(org,project)` |
@@ -58,7 +63,7 @@ Migration `000007_api_tokens.sql` implements principal-bound personal API tokens
 
 ## Indexes and access patterns
 
-Index organization memberships by `(user_id, organization_id, status)`; project/environment lists by `(organization_id, parent_id, slug)`; secrets by `(organization_id, environment_id, normalized_path)` and `(organization_id, environment_id, updated_at DESC, id)`; versions/envelopes by `(organization_id, secret_id, version DESC)` and `(secret_version_id, revision DESC)`; key records by `(organization_id, project_id, key_type, key_version)`; policy bindings by `(organization_id, principal_type, principal_id)`; jobs by `(state, available_at)` and `(lease_expires_at)`; outbox by `(delivered_at, created_at)`; audit by `(organization_id, created_at DESC, id)` and chain sequence; checkpoints by `(organization_id, chain_id, covered_sequence DESC)`. Use partial indexes for active jobs and non-revoked tokens. Avoid indexing ciphertext or high-cardinality tags unless measured.
+For existing tables, index organization memberships by `(principal_id, organization_id, status)`; project/environment lists by `(organization_id, parent_id, slug)`; secrets by `(organization_id, environment_id, normalized_path)` and `(organization_id, environment_id, updated_at DESC, id)`; versions/envelopes by `(organization_id, secret_id, version DESC)` and `(secret_version_id, revision DESC)`; key records by `(organization_id, project_id, key_type, key_version)`; policy bindings by `(organization_id, principal_type, principal_id)`; audit by `(organization_id, created_at DESC, id)` and chain sequence; checkpoints by `(organization_id, chain_id, covered_sequence DESC)`. Add job/outbox indexes only alongside a future implementation. Use partial indexes for active jobs and non-revoked tokens where those tables exist. Avoid indexing ciphertext or high-cardinality tags unless measured.
 
 Use cursor pagination over a stable `(created_at,id)` or `(updated_at,id)` ordering. Query plans and pool limits should be measured under realistic multi-tenant data volumes before broad indexes are added.
 

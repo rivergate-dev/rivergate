@@ -30,7 +30,6 @@ type Config struct {
 	RootKeyDir              string   `json:"root_key_dir"`
 	AuditSigningKeyFile     string   `json:"audit_signing_key_file"`
 	AuditCheckpointInterval Duration `json:"audit_checkpoint_interval"`
-	OIDC                    OIDC     `json:"oidc"`
 	ReadHeaderTimeout       Duration `json:"read_header_timeout"`
 	ReadTimeout             Duration `json:"read_timeout"`
 	WriteTimeout            Duration `json:"write_timeout"`
@@ -75,28 +74,14 @@ type Redis struct {
 	TLS          bool `json:"tls"`
 }
 
-type OIDC struct {
-	Issuer           string `json:"issuer"`
-	ClientID         string `json:"client_id"`
-	ClientSecretFile string `json:"client_secret_file"`
-	RedirectURL      string `json:"redirect_url"`
-	clientSecret     string
-}
-
-func (cfg Database) Secret() string   { return cfg.password }
-func (cfg Redis) Secret() string      { return cfg.password }
-func (cfg OIDC) ClientSecret() string { return cfg.clientSecret }
-func (cfg OIDC) Enabled() bool {
-	return cfg.Issuer != "" && cfg.ClientID != "" && cfg.ClientSecretFile != "" && cfg.RedirectURL != ""
-}
+func (cfg Database) Secret() string { return cfg.password }
+func (cfg Redis) Secret() string    { return cfg.password }
 
 func (Database) String() string { return "<PostgreSQL configuration redacted>" }
 func (Redis) String() string    { return "<Redis configuration redacted>" }
-func (OIDC) String() string     { return "<OIDC configuration redacted>" }
 
 func (Database) LogValue() slog.Value { return slog.StringValue("<PostgreSQL configuration redacted>") }
 func (Redis) LogValue() slog.Value    { return slog.StringValue("<Redis configuration redacted>") }
-func (OIDC) LogValue() slog.Value     { return slog.StringValue("<OIDC configuration redacted>") }
 
 func (cfg Config) LogValue() slog.Value {
 	return slog.GroupValue(
@@ -193,10 +178,6 @@ func applyEnvironment(cfg *Config) error {
 	setString("LOG_FORMAT", &cfg.LogFormat)
 	setString("ROOT_KEY_DIR", &cfg.RootKeyDir)
 	setString("AUDIT_SIGNING_KEY_FILE", &cfg.AuditSigningKeyFile)
-	setString("OIDC_ISSUER", &cfg.OIDC.Issuer)
-	setString("OIDC_CLIENT_ID", &cfg.OIDC.ClientID)
-	setString("OIDC_CLIENT_SECRET_FILE", &cfg.OIDC.ClientSecretFile)
-	setString("OIDC_REDIRECT_URL", &cfg.OIDC.RedirectURL)
 	setString("DATABASE_HOST", &cfg.Database.Host)
 	setString("DATABASE_NAME", &cfg.Database.Name)
 	setString("DATABASE_USER", &cfg.Database.User)
@@ -259,12 +240,6 @@ func loadPasswords(cfg *Config) error {
 			return fmt.Errorf("load Redis password file: %w", err)
 		}
 	}
-	if cfg.OIDC.ClientSecretFile != "" {
-		cfg.OIDC.clientSecret, err = readSecretFile(cfg.OIDC.ClientSecretFile, cfg.Environment == "production")
-		if err != nil {
-			return fmt.Errorf("load OIDC client secret file: %w", err)
-		}
-	}
 	return nil
 }
 
@@ -309,9 +284,6 @@ func validate(cfg Config) error {
 	}
 	if cfg.Database.Host == "" || cfg.Database.Name == "" || cfg.Database.User == "" {
 		return errors.New("DATABASE_HOST, DATABASE_NAME, and DATABASE_USER are required")
-	}
-	if err := validateOIDC(cfg); err != nil {
-		return err
 	}
 	if err := validateDashboardURL(cfg); err != nil {
 		return err
@@ -364,46 +336,14 @@ func validate(cfg Config) error {
 	return nil
 }
 
-func validateOIDC(cfg Config) error {
-	o := cfg.OIDC
-	configured := o.Issuer != "" || o.ClientID != "" || o.ClientSecretFile != "" || o.RedirectURL != ""
-	if !configured {
-		return nil
-	}
-	if o.Issuer == "" || o.ClientID == "" || o.ClientSecretFile == "" || o.RedirectURL == "" || len(o.ClientID) > 255 {
-		return errors.New("OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET_FILE, and OIDC_REDIRECT_URL must be configured together")
-	}
-	issuer, err := url.Parse(o.Issuer)
-	if err != nil || issuer.Host == "" || issuer.User != nil || issuer.RawQuery != "" || issuer.Fragment != "" || !allowedOIDCScheme(issuer, cfg.Environment) {
-		return errors.New("OIDC_ISSUER must be an absolute HTTPS issuer URL")
-	}
-	redirect, err := url.Parse(o.RedirectURL)
-	if err != nil || redirect.Host == "" || redirect.User != nil || redirect.RawQuery != "" || redirect.Fragment != "" || !allowedOIDCScheme(redirect, cfg.Environment) {
-		return errors.New("OIDC_REDIRECT_URL must be an absolute HTTPS callback URL")
-	}
-	if redirect.Path != "/auth/oidc/callback" {
-		return errors.New("OIDC_REDIRECT_URL path must be /auth/oidc/callback")
-	}
-	return nil
-}
-
 func validateDashboardURL(cfg Config) error {
 	if cfg.DashboardURL == "" {
-		if cfg.OIDC.Enabled() {
-			return errors.New("DASHBOARD_URL must be configured when OIDC is enabled")
-		}
 		return nil
 	}
 	dashboard, err := url.Parse(cfg.DashboardURL)
 	if err != nil || dashboard.Host == "" || dashboard.User != nil || dashboard.RawQuery != "" || dashboard.Fragment != "" ||
 		(dashboard.Path != "" && dashboard.Path != "/") || !allowedOIDCScheme(dashboard, cfg.Environment) {
 		return errors.New("DASHBOARD_URL must be an absolute HTTP(S) origin; HTTP is limited to loopback in development")
-	}
-	if cfg.OIDC.Enabled() {
-		callback, err := url.Parse(cfg.OIDC.RedirectURL)
-		if err != nil || !strings.EqualFold(callback.Hostname(), dashboard.Hostname()) {
-			return errors.New("DASHBOARD_URL and OIDC_REDIRECT_URL must use the same hostname so the browser session cookie is available")
-		}
 	}
 	return nil
 }

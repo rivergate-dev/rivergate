@@ -82,14 +82,9 @@ services:
       REDIS_PASSWORD_FILE: /run/secrets/redis_password
       REDIS_DB: 0
       REDIS_TLS: "false"
-      OIDC_ISSUER: ${OIDC_ISSUER:-}
-      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
-      OIDC_CLIENT_SECRET_FILE: ${OIDC_CLIENT_SECRET_FILE:-}
-      OIDC_REDIRECT_URL: ${OIDC_REDIRECT_URL:-}
     secrets:
       - database_password
       - redis_password
-      - oidc_client_secret
     volumes:
       - ./.dev/secrets/root-keys:/run/rivergate/root-keys:ro
     ports:
@@ -179,8 +174,6 @@ secrets:
     file: ./.dev/secrets/database_password
   redis_password:
     file: ./.dev/secrets/redis_password
-  oidc_client_secret:
-    file: ./.dev/secrets/oidc_client_secret
   redis_acl:
     file: ./.dev/secrets/redis_acl
   audit_signing_key:

@@ -8,8 +8,8 @@
 - **Worker:** Go process for scheduled/async workflows; independently scaled and permissioned.
 - **Dashboard:** static React assets served by a dedicated container or ingress/CDN, configured to the public API origin.
 - **PostgreSQL:** durable primary database; managed/external preferred for production.
-- **Redis:** operational cache/queue/coordination; managed/external preferred for production.
-- **Key provider:** external KMS/HSM or explicitly provisioned software-managed provider.
+- **Redis:** required by current API/worker configuration for health and short-lived OIDC flow state; durable queue/cache/coordination features are future work.
+- **Key provider:** the current provider is explicitly provisioned local key custody. External KMS/HSM adapters are future work.
 
 API and worker use the same released image with distinct commands where practical. Migrations run as a separate one-shot job before new replicas become ready. No node-local state is required. Graceful shutdown prevents dropped leases and incomplete requests.
 
@@ -35,7 +35,7 @@ Use readiness to keep unconfigured/unhealthy replicas out of service, liveness t
 
 ## Secure configuration and bootstrap
 
-Bootstrap is an explicit one-time operation that creates the initial organization/admin identity and key provider reference, then disables or rotates bootstrap credentials. No default admin password or shared token ships in any deployment. Configuration is schema-validated and reports field names without values. Secrets are mounted with minimal permissions or obtained by workload identity. Key recovery material is backed up independently of PostgreSQL.
+Bootstrap is an explicit one-time operation that creates a local system administrator and writes a generated initial password to an owner-only file. The administrator must change it before performing setup work, then configures Keycloak through Rivergate and verifies that an OIDC identity receives system-admin access. No default credential ships in any deployment. Disable local password login for normal use after that verification; retain recovery capability only for explicit out-of-band activation (15-minute default, one-hour maximum), with durable audit records for activation, use and deactivation. An OIDC outage must not activate it automatically. Alert delivery is not implemented. Do not grant this account tenant secret permissions by virtue of its system-admin role. Configuration is schema-validated and reports field names without values. OIDC client secrets are encrypted through the configured key provider at rest; root key material remains outside PostgreSQL and Redis. Key recovery material is backed up independently of PostgreSQL.
 
 ## Images and release process
 

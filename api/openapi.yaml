@@ -43,6 +43,133 @@ paths:
       summary: Download this OpenAPI document
       responses:
         '200': { description: OpenAPI YAML }
+  /auth/local/login:
+    post:
+      tags: [Authentication]
+      operationId: loginLocalAdministrator
+      security: []
+      summary: Sign in with the local bootstrap or explicitly activated recovery account
+      description: The initial password must be changed before privileged requests. After OIDC administrator handoff, login is available only during an operator activated recovery window.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, const: admin }
+                password: { type: string, format: password, maxLength: 1024 }
+      responses:
+        '200': { description: Browser session cookies set; includes password_change_required }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /auth/local/password:
+    post:
+      tags: [Authentication]
+      operationId: changeLocalAdministratorPassword
+      security:
+        - BrowserSession: []
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string, format: password, maxLength: 1024 }
+                new_password: { type: string, format: password, minLength: 12, maxLength: 1024 }
+      responses:
+        '204': { description: Password changed; sign in again }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /auth/oidc/provider:
+    get:
+      tags: [Authentication]
+      operationId: getOIDCProviderConfiguration
+      security:
+        - BrowserSession: []
+      responses:
+        '200': { description: OIDC metadata without the client secret }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [Authentication]
+      operationId: configureOIDCProvider
+      security:
+        - BrowserSession: []
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [issuer, client_id, client_secret, redirect_url]
+              properties:
+                issuer: { type: string, format: uri }
+                client_id: { type: string, minLength: 1, maxLength: 512 }
+                client_secret: { type: string, format: password, minLength: 1, maxLength: 4096, writeOnly: true }
+                redirect_url: { type: string, format: uri, description: Exact callback URL ending in /auth/oidc/callback }
+      responses:
+        '200': { description: Provider configured; client secret is never returned }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /auth/identities:
+    get:
+      tags: [Authentication]
+      operationId: listRivergateIdentities
+      security:
+        - BrowserSession: []
+      responses:
+        '200': { description: Identity metadata and system administrator status }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /auth/identities/{principal}/system-admin:
+    post:
+      tags: [Authentication]
+      operationId: grantOIDCSystemAdministrator
+      security:
+        - BrowserSession: []
+      parameters:
+        - name: principal
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CSRFToken'
+      responses:
+        '204': { description: Role granted and normal local login disabled }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Target identity is unavailable }
+  /auth/identities/{principal}/status:
+    put:
+      tags: [Authentication]
+      operationId: setOIDCIdentityStatus
+      security:
+        - BrowserSession: []
+      parameters:
+        - name: principal
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [active, disabled] }
+      responses:
+        '204': { description: Status updated; disabling revokes existing sessions and API tokens }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Identity is unavailable or is the last active OIDC system administrator }
   /auth/oidc/login:
     get:
       tags: [Authentication]
@@ -74,7 +201,7 @@ paths:
           description: Active session identity
           content:
             application/json:
-              schema: { type: object, properties: { principal_id: { type: string }, email: { type: string }, name: { type: string }, expires_at: { type: string, format: date-time } } }
+              schema: { type: object, properties: { principal_id: { type: string }, email: { type: string }, name: { type: string }, expires_at: { type: string, format: date-time }, auth_method: { type: string, enum: [local, oidc] }, password_change_required: { type: boolean } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
   /auth/logout:
     post:
@@ -87,25 +214,6 @@ paths:
       responses:
         '204': { description: Session revoked }
         '403': { $ref: '#/components/responses/Forbidden' }
-  /auth/bootstrap/claim:
-    post:
-      tags: [Authentication]
-      operationId: claimInitialAdministrator
-      security:
-        - BrowserSession: []
-      parameters:
-        - $ref: '#/components/parameters/CSRFToken'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [token]
-              properties: { token: { type: string, minLength: 32, writeOnly: true } }
-      responses:
-        '200': { description: Initial administrator role claimed }
-        '409': { $ref: '#/components/responses/Conflict' }
   /auth/tokens:
     get:
       tags: [Authentication]
@@ -473,7 +581,7 @@ components:
       type: apiKey
       in: cookie
       name: rivergate_session
-      description: OIDC browser session. Cookie-authenticated mutations also require X-CSRF-Token.
+      description: Local bootstrap/recovery or OIDC browser session. Cookie-authenticated mutations also require X-CSRF-Token.
   parameters:
     CSRFToken:
       name: X-CSRF-Token
@@ -549,6 +657,11 @@ components:
             message: { type: string }
             request_id: { type: string }
   responses:
+    BadRequest:
+      description: Request is invalid
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     Items:
       description: Collection result
       content:

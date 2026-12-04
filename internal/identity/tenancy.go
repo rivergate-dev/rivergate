@@ -26,7 +26,7 @@ type PolicyBinding struct {
 }
 
 // CreateOrganization creates the tenant anchor and initial owner atomically.
-// Only a one-time bootstrapped system administrator may create an organization.
+// Only an explicitly authorized system administrator may create an organization.
 func (s *Store) CreateOrganization(ctx context.Context, actorID, organizationID, slug, displayName, requestID string) error {
 	if actorID == "" || !tenantIDPattern.MatchString(organizationID) || !tenantIDPattern.MatchString(slug) ||
 		displayName == "" || len(displayName) > 255 || requestID == "" {

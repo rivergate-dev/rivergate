@@ -118,49 +118,20 @@ func TestLoadRejectsUnknownConfigFields(t *testing.T) {
 	}
 }
 
-func TestOIDCConfigurationRequiresCompleteHTTPSContract(t *testing.T) {
-	base := Config{
-		Environment: "production",
-		OIDC: OIDC{
-			Issuer:           "https://issuer.example.com/tenant",
-			ClientID:         "rivergate-web",
-			ClientSecretFile: "/run/secrets/oidc_client_secret",
-			RedirectURL:      "https://rivergate.example.com/auth/oidc/callback",
-		},
+func TestLoadRejectsLegacyStartupOIDCConfiguration(t *testing.T) {
+	dir := t.TempDir()
+	passwordFile := filepath.Join(dir, "password")
+	if err := os.WriteFile(passwordFile, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if err := validateOIDC(base); err != nil {
-		t.Fatalf("valid OIDC configuration rejected: %v", err)
+	configFile := filepath.Join(dir, "config.json")
+	file := `{"oidc":{"issuer":"https://issuer.example.com","client_id":"rivergate","client_secret_file":"/tmp/secret","redirect_url":"https://rivergate.example.com/auth/oidc/callback"}}`
+	if err := os.WriteFile(configFile, []byte(file), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	base.OIDC.RedirectURL = "https://rivergate.example.com/other/callback"
-	if err := validateOIDC(base); err == nil {
-		t.Fatal("unregistered OIDC callback route was accepted")
-	}
-	base.OIDC.RedirectURL = "http://rivergate.example.com/auth/oidc/callback"
-	if err := validateOIDC(base); err == nil {
-		t.Fatal("production OIDC callback accepted cleartext HTTP")
-	}
-	base.OIDC.RedirectURL = "https://rivergate.example.com/auth/oidc/callback"
-	base.OIDC.ClientSecretFile = ""
-	if err := validateOIDC(base); err == nil {
-		t.Fatal("partial OIDC configuration was accepted")
-	}
-}
-
-func TestOIDCAllowsLoopbackHTTPOnlyOutsideProduction(t *testing.T) {
-	cfg := Config{
-		Environment: "development",
-		OIDC: OIDC{
-			Issuer:           "http://localhost:9000",
-			ClientID:         "rivergate-web",
-			ClientSecretFile: "/tmp/client-secret",
-			RedirectURL:      "http://127.0.0.1:8080/auth/oidc/callback",
-		},
-	}
-	if err := validateOIDC(cfg); err != nil {
-		t.Fatalf("development loopback OIDC configuration rejected: %v", err)
-	}
-	cfg.Environment = "production"
-	if err := validateOIDC(cfg); err == nil {
-		t.Fatal("production OIDC accepted loopback HTTP URLs")
+	setRequiredEnv(t, passwordFile)
+	t.Setenv("RIVERGATE_CONFIG_FILE", configFile)
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("expected startup OIDC settings to be rejected, got %v", err)
 	}
 }

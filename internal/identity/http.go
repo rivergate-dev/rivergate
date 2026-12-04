@@ -23,7 +23,7 @@ const (
 	sessionCookieName = "rivergate_session"
 	flowCookieName    = "rivergate_oidc_binding"
 	csrfCookieName    = "rivergate_csrf"
-	maxAuthBody       = 4096
+	maxAuthBody       = 16 * 1024
 )
 
 type Cache interface {
@@ -34,10 +34,8 @@ type AuthHandler struct {
 	store        *Store
 	audit        *audit.PostgresStore
 	flow         *FlowStore
-	oidc         *OIDCClient
+	root         keyprovider.Provider
 	secure       bool
-	callbackHost string
-	callbackPath string
 	dashboardURL string
 }
 
@@ -50,40 +48,30 @@ func NewAuthHandler(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, 
 	if err != nil {
 		return nil, err
 	}
-	h := &AuthHandler{store: store, audit: auditStore, secure: cfg.Environment == "production", dashboardURL: cfg.DashboardURL}
-	if cfg.OIDC.Enabled() {
-		if cache == nil || root == nil {
-			return nil, errors.New("OIDC requires Redis and the root key provider")
-		}
-		h.flow, err = NewFlowStore(cache, root)
-		if err != nil {
-			return nil, err
-		}
-		discoveryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		h.oidc, err = NewOIDCClient(discoveryCtx, OIDCSettings{
-			Issuer: cfg.OIDC.Issuer, ClientID: cfg.OIDC.ClientID,
-			ClientSecret: cfg.OIDC.ClientSecret(), RedirectURL: cfg.OIDC.RedirectURL,
-		})
-		cancel()
-		if err != nil {
-			return nil, err
-		}
-		callback, err := url.Parse(cfg.OIDC.RedirectURL)
-		if err != nil {
-			return nil, errors.New("invalid configured OIDC callback URL")
-		}
-		h.callbackHost = callback.Host
-		h.callbackPath = callback.Path
+	if cache == nil || root == nil {
+		return nil, errors.New("authentication requires Redis and the root key provider")
 	}
+	flow, err := NewFlowStore(cache, root)
+	if err != nil {
+		return nil, err
+	}
+	h := &AuthHandler{store: store, audit: auditStore, flow: flow, root: root,
+		secure: cfg.Environment == "production", dashboardURL: cfg.DashboardURL}
 	return h, nil
 }
 
 func (h *AuthHandler) Register(r chi.Router) {
+	r.Post("/auth/local/login", authResponseHeaders(h.localLogin))
+	r.Post("/auth/local/password", authResponseHeaders(h.changeLocalPassword))
 	r.Get("/auth/oidc/login", authResponseHeaders(h.login))
 	r.Get("/auth/oidc/callback", authResponseHeaders(h.callback))
+	r.Get("/auth/oidc/provider", authResponseHeaders(h.getOIDCProvider))
+	r.Put("/auth/oidc/provider", authResponseHeaders(h.putOIDCProvider))
+	r.Get("/auth/identities", authResponseHeaders(h.listIdentities))
+	r.Post("/auth/identities/{principal}/system-admin", authResponseHeaders(h.grantSystemAdmin))
+	r.Put("/auth/identities/{principal}/status", authResponseHeaders(h.setOIDCIdentityStatus))
 	r.Get("/auth/session", authResponseHeaders(h.session))
 	r.Post("/auth/logout", authResponseHeaders(h.logout))
-	r.Post("/auth/bootstrap/claim", authResponseHeaders(h.claimBootstrap))
 	r.Get("/auth/tokens", authResponseHeaders(h.listAPITokens))
 	r.Post("/auth/tokens", authResponseHeaders(h.createAPIToken))
 	r.Delete("/auth/tokens/{token}", authResponseHeaders(h.revokeAPIToken))
@@ -99,11 +87,17 @@ func authResponseHeaders(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (h *AuthHandler) login(w http.ResponseWriter, r *http.Request) {
-	if h.oidc == nil || h.flow == nil {
+	provider, err := h.store.LoadOIDCProvider(r.Context(), h.root)
+	if err != nil {
 		httpx.WriteError(w, r, http.StatusServiceUnavailable, "authentication_unavailable", "human sign-in is not configured")
 		return
 	}
-	if !strings.EqualFold(r.Host, h.callbackHost) {
+	if err := validateOIDCProviderConfig(provider.OIDCProviderConfig, provider.ClientSecret, h.secure); err != nil {
+		httpx.WriteError(w, r, http.StatusServiceUnavailable, "authentication_unavailable", "human sign-in is not configured")
+		return
+	}
+	callback, _ := url.Parse(provider.RedirectURL)
+	if !strings.EqualFold(r.Host, callback.Host) {
 		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_origin", "start sign-in using the configured OIDC callback host")
 		return
 	}
@@ -112,31 +106,31 @@ func (h *AuthHandler) login(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, http.StatusServiceUnavailable, "authentication_unavailable", "sign-in could not be started")
 		return
 	}
-	credentials, err := h.flow.Create(r.Context(), binding, OIDCFlowTTL)
+	credentials, err := h.flow.CreateForProvider(r.Context(), binding, OIDCFlowTTL, provider.Version)
 	if err != nil {
 		httpx.WriteError(w, r, http.StatusServiceUnavailable, "authentication_unavailable", "sign-in could not be started")
 		return
 	}
-	url, err := h.oidc.AuthorizationURL(credentials.State, credentials.Nonce, credentials.Verifier)
+	discoveryCtx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	oidc, err := NewOIDCClient(discoveryCtx, OIDCSettings{Issuer: provider.Issuer, ClientID: provider.ClientID,
+		ClientSecret: provider.ClientSecret, RedirectURL: provider.RedirectURL})
+	cancel()
+	if err != nil {
+		httpx.WriteError(w, r, http.StatusServiceUnavailable, "authentication_unavailable", "sign-in could not be started")
+		return
+	}
+	authorizationURL, err := oidc.AuthorizationURL(credentials.State, credentials.Nonce, credentials.Verifier)
 	if err != nil {
 		httpx.WriteError(w, r, http.StatusServiceUnavailable, "authentication_unavailable", "sign-in could not be started")
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: flowCookieName, Value: binding, Path: "/auth/oidc", MaxAge: int(OIDCFlowTTL.Seconds()),
 		Expires: time.Now().Add(OIDCFlowTTL), HttpOnly: true, Secure: h.secure, SameSite: http.SameSiteLaxMode})
-	http.Redirect(w, r, url, http.StatusFound)
+	http.Redirect(w, r, authorizationURL, http.StatusFound)
 }
 
 func (h *AuthHandler) callback(w http.ResponseWriter, r *http.Request) {
 	clearCookie(w, flowCookieName, "/auth/oidc", h.secure)
-	if h.oidc == nil || h.flow == nil {
-		httpx.WriteError(w, r, http.StatusServiceUnavailable, "authentication_unavailable", "sign-in could not be completed")
-		return
-	}
-	if !strings.EqualFold(r.Host, h.callbackHost) || r.URL.Path != h.callbackPath {
-		h.rejectLogin(w, r)
-		return
-	}
 	binding, err := r.Cookie(flowCookieName)
 	if err != nil {
 		h.rejectLogin(w, r)
@@ -152,8 +146,26 @@ func (h *AuthHandler) callback(w http.ResponseWriter, r *http.Request) {
 		h.rejectLogin(w, r)
 		return
 	}
+	provider, err := h.store.LoadOIDCProvider(r.Context(), h.root)
+	if err != nil || provider.Version != credentials.ProviderVersion {
+		h.rejectLogin(w, r)
+		return
+	}
+	callback, err := url.Parse(provider.RedirectURL)
+	if err != nil || !strings.EqualFold(r.Host, callback.Host) || r.URL.Path != callback.Path {
+		h.rejectLogin(w, r)
+		return
+	}
+	discoveryCtx, discoveryCancel := context.WithTimeout(r.Context(), 10*time.Second)
+	oidc, err := NewOIDCClient(discoveryCtx, OIDCSettings{Issuer: provider.Issuer, ClientID: provider.ClientID,
+		ClientSecret: provider.ClientSecret, RedirectURL: provider.RedirectURL})
+	discoveryCancel()
+	if err != nil {
+		h.rejectLogin(w, r)
+		return
+	}
 	exchangeCtx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-	principal, err := h.oidc.Exchange(exchangeCtx, r.URL.Query().Get("code"), credentials.Verifier, credentials.Nonce)
+	principal, err := oidc.Exchange(exchangeCtx, r.URL.Query().Get("code"), credentials.Verifier, credentials.Nonce)
 	cancel()
 	if err != nil {
 		h.rejectLogin(w, r)
@@ -161,14 +173,15 @@ func (h *AuthHandler) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	session, sessionToken, csrf, err := h.store.CreateSession(r.Context(), principal, httpx.RequestIDFromContext(r.Context()))
 	if err != nil {
+		if errors.Is(err, ErrUnauthenticated) {
+			h.rejectLogin(w, r)
+			return
+		}
 		// Fail closed: no browser session is issued if the durable login event did not commit.
 		httpx.WriteError(w, r, http.StatusServiceUnavailable, "authentication_unavailable", "sign-in could not be completed")
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookieName, Value: sessionToken, Path: "/", Expires: session.ExpiresAt,
-		MaxAge: int(time.Until(session.ExpiresAt).Seconds()), HttpOnly: true, Secure: h.secure, SameSite: http.SameSiteLaxMode})
-	http.SetCookie(w, &http.Cookie{Name: csrfCookieName, Value: csrf, Path: "/", Expires: session.ExpiresAt,
-		MaxAge: int(time.Until(session.ExpiresAt).Seconds()), Secure: h.secure, SameSite: http.SameSiteLaxMode})
+	h.setSessionCookies(w, session, sessionToken, csrf)
 	destination := h.dashboardURL
 	if destination == "" {
 		destination = "/"
@@ -177,7 +190,7 @@ func (h *AuthHandler) callback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthHandler) session(w http.ResponseWriter, r *http.Request) {
-	session, err := h.currentSession(r)
+	session, err := h.currentSessionAny(r)
 	if err != nil {
 		httpx.WriteError(w, r, http.StatusUnauthorized, "unauthenticated", "authentication required")
 		return
@@ -185,6 +198,7 @@ func (h *AuthHandler) session(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"principal_id": session.PrincipalID, "email": session.Email,
 		"name": session.Name, "expires_at": session.ExpiresAt,
+		"auth_method": authMethod(session), "password_change_required": session.PasswordChangeRequired,
 	})
 }
 
@@ -206,42 +220,27 @@ func (h *AuthHandler) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *AuthHandler) claimBootstrap(w http.ResponseWriter, r *http.Request) {
-	session, err := h.currentSession(r)
-	if err != nil {
-		httpx.WriteError(w, r, http.StatusUnauthorized, "unauthenticated", "authentication required")
-		return
-	}
-	rawSession, _ := r.Cookie(sessionCookieName)
-	csrf, csrfCookieErr := r.Cookie(csrfCookieName)
-	csrfHeader := r.Header.Get("X-CSRF-Token")
-	if csrfCookieErr != nil || subtle.ConstantTimeCompare([]byte(csrfHeader), []byte(csrf.Value)) != 1 ||
-		h.store.ValidateCSRF(r.Context(), rawSession.Value, csrf.Value) != nil {
-		httpx.WriteError(w, r, http.StatusForbidden, "csrf_failed", "request could not be verified")
-		return
-	}
-	var body struct {
-		Token string `json:"token"`
-	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAuthBody))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&body); err != nil || !validOpaque(body.Token) || decoder.Decode(new(any)) != io.EOF {
-		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request", "bootstrap request is invalid")
-		return
-	}
-	if err := h.store.ClaimBootstrap(r.Context(), session.PrincipalID, body.Token, httpx.RequestIDFromContext(r.Context())); err != nil {
-		httpx.WriteError(w, r, http.StatusConflict, "bootstrap_unavailable", "bootstrap credential could not be claimed")
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]string{"role": "system_admin"})
-}
-
 func (h *AuthHandler) currentSession(r *http.Request) (Session, error) {
 	cookie, err := r.Cookie(sessionCookieName)
 	if err != nil {
 		return Session{}, ErrUnauthenticated
 	}
 	return h.store.LookupSession(r.Context(), cookie.Value)
+}
+
+func (h *AuthHandler) currentSessionAny(r *http.Request) (Session, error) {
+	cookie, err := r.Cookie(sessionCookieName)
+	if err != nil {
+		return Session{}, ErrUnauthenticated
+	}
+	return h.store.LookupSessionAny(r.Context(), cookie.Value)
+}
+
+func authMethod(session Session) string {
+	if session.Issuer == localIssuer {
+		return "local"
+	}
+	return "oidc"
 }
 
 func (h *AuthHandler) rejectLogin(w http.ResponseWriter, r *http.Request) {

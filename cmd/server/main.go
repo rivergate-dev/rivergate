@@ -9,9 +9,9 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/rivergate-dev/rivergate/internal/audit"
 	"github.com/rivergate-dev/rivergate/internal/config"
 	"github.com/rivergate-dev/rivergate/internal/identity"
-	"github.com/rivergate-dev/rivergate/internal/audit"
 	"github.com/rivergate-dev/rivergate/internal/keymanagement"
 	"github.com/rivergate-dev/rivergate/internal/keyprovider"
 	"github.com/rivergate-dev/rivergate/internal/platform/logging"
@@ -38,9 +38,6 @@ func run() error {
 	}
 	if cfg.RootKeyDir == "" {
 		return errors.New("ROOT_KEY_DIR is required for the API process")
-	}
-	if cfg.Environment == "production" && !cfg.OIDC.Enabled() {
-		return errors.New("production API requires a complete OIDC human-authentication configuration")
 	}
 	rootKeys, err := keyprovider.LoadLocalKeyring(cfg.RootKeyDir)
 	if err != nil {

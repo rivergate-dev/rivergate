@@ -14,7 +14,6 @@ const (
 	ManageKeys     Action = "key.manage"
 	ManageOrg      Action = "organization.manage"
 	ManageIdentity Action = "identity.manage"
-	IssueBootstrap Action = "bootstrap.issue"
 )
 
 const (
@@ -53,7 +52,7 @@ func Allows(role Role, action Action) bool {
 	case Operator:
 		return action == ReadMetadata
 	case SystemAdmin:
-		return action == ManageIdentity || action == IssueBootstrap
+		return action == ManageIdentity
 	default:
 		return false
 	}

@@ -1,57 +1,65 @@
 # Rivergate architecture overview
 
-**Status:** Phases 1–3 implementation and developer-reported verification are complete. Phase 4 API, SDK and CLI implementation is underway; manual verification remains pending. Independent security review and OIDC/bootstrap operational smoke remain gates before broader rollout.
+**Status:** Phase 1 and Phase 3 core implementation and developer-reported verification are complete. Phase 2 includes the revised local-password-first, administrator-configured OIDC and bounded recovery implementation, but sign-off remains open pending manual smoke and independent review. Phase 4 API, CLI, SDK and auth-flow implementation is present; manual verification remains pending. Phase 5 dashboard workflows have not started.
 
 ## Product shape
 
-Rivergate starts as a modular Go monolith with two runnable roles: a stateless HTTP API and a background worker. Both use the same internal domain packages and PostgreSQL schema. The dashboard is a separate React/TypeScript application that uses only the public versioned API. The Kubernetes Operator, CLI, and Go SDK are independent clients of that API; none reads the application database directly.
+Rivergate is a modular Go monolith with a stateless HTTP API and a worker process. Both use the same internal packages and PostgreSQL schema. The React/TypeScript dashboard is currently a health and product-area shell. The Go CLI and SDK are independent clients of the public versioned API. The worker currently runs health checks and signed audit checkpoints; it does not process domain jobs. The Kubernetes Operator is future work.
 
-PostgreSQL is the durable source of truth. It stores tenant and identity metadata, encrypted secret versions, wrapped data keys, job state/outbox records, and audit events. Redis is an operational dependency for cache, rate limits, short-lived coordination, and delivery of queued work. Loss of Redis may delay jobs but must not lose the durable job intent or secret data. Key-encryption keys are held by a configured key provider, never in PostgreSQL or Redis.
+PostgreSQL is the durable source of truth for tenant and identity metadata, encrypted secret versions, wrapped data keys, and audit events. Redis currently supports dependency health and short-lived OIDC flow state; it does not deliver background jobs. The durable outbox and job system is a later capability. Key-encryption keys are held by a configured key provider, never in PostgreSQL or Redis.
 
 ```mermaid
 flowchart LR
-  UI[React dashboard] -->|HTTPS /api/v1| API[Go API]
+  UI[React dashboard shell] -. HTTPS /api/v1; future workflows .-> API[Go API]
   CLI[CLI / Go SDK] -->|HTTPS /api/v1| API
-  OP[Kubernetes Operator] -->|HTTPS /api/v1| API
+  OP[Kubernetes Operator future] -.-> API
   API --> AUTH[Identity and policy]
   API --> SEC[Secrets and versioning]
   SEC --> CRYPTO[Crypto and key provider]
   API --> PG[(PostgreSQL)]
   API --> REDIS[(Redis)]
-  API --> OUTBOX[Transactional outbox]
-  OUTBOX --> STREAM[Redis Streams]
-  STREAM --> WORKER[Go worker]
-  WORKER --> PG
-  WORKER --> CRYPTO
-  API --> AUDIT[Audit writer]
+  WORKER[Go worker: health and audit checkpoints] --> PG
   WORKER --> AUDIT
-  API --> OTEL[OTel pipeline]
-  WORKER --> OTEL
-  CRYPTO --> KMS[External KMS / HSM / local provider]
+  API --> AUDIT[Audit writer]
+  CRYPTO --> LOCAL[Local key provider]
 ```
 
-The KMS/HSM provider may be remote and is a separate trust boundary. The initial Rivergate-managed local provider uses an explicitly provisioned root-key file outside PostgreSQL, Redis and the process image. Root key material is never persisted in either database. The hierarchy and approved local custody model are documented in [ADR-0003](../decisions/0003-key-custody-and-bootstrap.md), [ADR-0005](../decisions/0005-tenant-isolation.md), and [key lifecycle procedures](key-lifecycle.md).
+Dashed client links represent planned dashboard and Operator API use. Job queues, Redis Streams, and OpenTelemetry are not part of the current runtime.
+
+The current Rivergate-managed local provider uses an explicitly provisioned root-key file outside PostgreSQL, Redis and the process image. External KMS/HSM adapters are future providers and will add a separate trust boundary. Root key material is never persisted in either database. The hierarchy and approved local custody model are documented in [ADR-0003](../decisions/0003-key-custody-and-bootstrap.md), [ADR-0005](../decisions/0005-tenant-isolation.md), and [key lifecycle procedures](key-lifecycle.md).
+
+### Canonical tenant model
+
+One deployment hosts multiple organizations. An organization is the tenant and cryptographic boundary; projects represent its products/applications; environments belong to projects; secrets and immutable versions belong to environments. An OIDC `(issuer, subject)` identifies a human, while Rivergate owns organization membership and authorization. Keycloak realms do not map automatically to Rivergate organizations: one realm can serve several tenants. Backend membership and policy checks enforce every tenant boundary.
+
+Internal key management protects Rivergate-stored secret data. Customer-facing KMS APIs are a separate ANUBIS capability and are not available until separately designed and approved. Secret rotation and cryptographic key rotation are distinct ANUBIS workflows. Neither is a separate module.
 
 ## Component boundaries
 
 | Component | Owns | Must not own |
 |---|---|---|
-| `identity` | human OIDC, one-time bootstrap, sessions, principal-bound API tokens, memberships and identity storage | secret decryption; independent machine identities are deferred |
+| `identity` | local first-run administrator/password-change flow, administrator-managed OIDC, sessions, principal-bound API tokens, identity-to-tenant/role mapping | secret decryption; independent machine identities are deferred |
 | `authorization` | policy evaluation and resource/action decisions | UI-only enforcement |
-| `organization`, `projects`, `environments` | tenant hierarchy and lifecycle | cryptographic implementation |
-| `secrets`, `versioning` | secret metadata, immutable versions, retrieval and rollback orchestration | root key material |
-| `crypto` | AEAD, envelope format, AAD encoding, crypto metadata validation | HTTP, SQL or tenant policy |
-| `keymanagement` | key-provider interface, key lifecycle, rewrap workflows | secret API transport |
-| `rotation`, `dynamicsecrets` | durable workflows and provider contracts | static secret persistence as plaintext |
-| `delivery`, `integrations` | supported API/client contracts and external adapters | direct database access from clients |
+| `secrets` | organization, project, environment, policy, secret metadata, immutable versions, retrieval and rollback use cases | root key material |
+| `cryptography` | AEAD, envelope format, AAD encoding, crypto metadata validation | HTTP, SQL or tenant policy |
+| `keymanagement` | key metadata and key hierarchy service | secret API transport; automated rotation is future work |
+| `keyprovider` | local root-key custody and wrap/unwrap adapter | plaintext root-key persistence in PostgreSQL or Redis |
 | `audit` | durable security events and integrity proofs | operational logs as audit source |
-| `observability` | metrics, traces, health and operational views | secret values or audit replacement |
-| `recovery` | backup/restore orchestration metadata and runbooks | sole copy of encryption keys |
-| `platform` | config, PostgreSQL/Redis clients, HTTP middleware, telemetry setup | domain policy decisions |
+| `platform` | config, PostgreSQL/Redis clients, migrations, HTTP middleware and health | domain policy decisions |
+| `server`, `worker` | process composition and lifecycle; worker health/checkpoint execution | domain rules or a claim of job processing |
 
-Domain packages depend on interfaces, not concrete adapters. `crypto` remains independent of `secrets`, SQL, and HTTP. Composition happens in `cmd/server` and `cmd/worker`. Keep shared packages internal initially; extract only after a real deployment boundary is justified.
+Domain packages depend on interfaces, not concrete adapters. `cryptography` remains independent of `secrets`, SQL, and HTTP. Composition happens in `cmd/server` and `cmd/worker`. Keep shared packages internal initially; extract only after a real deployment boundary is justified.
 
 ## Main request and data flows
+
+### Human identity bootstrap and sign-in
+
+1. An explicit setup command creates one local system administrator and delivers a generated or operator-configured initial password through a protected one-time channel. Store only a password verifier; require a password change before administrative actions.
+2. The local administrator configures Keycloak from Rivergate's authenticated administration flow. Store the client secret only as ciphertext protected through the configured key provider; validate and version provider changes.
+3. Users authenticate with Keycloak OIDC. Rivergate validates the identity and creates a Rivergate session; Keycloak remains responsible for passwords, MFA and identity lifecycle.
+4. Rivergate maps the exact `(issuer, subject)` identity to organizations and roles through explicit, audited administration. Unmapped identities receive no tenant access; email does not link identities or grant roles.
+
+**Implementation status:** local password bootstrap/forced change, database-backed encrypted OIDC provider configuration, explicit identity grants and bounded operator recovery are implemented. Manual smoke and independent security review remain outstanding. Recovery defaults to 15 minutes with a one-hour maximum. See [ADR-0008](../decisions/0008-human-authentication.md).
 
 ### Secret write
 
@@ -63,20 +71,22 @@ Domain packages depend on interfaces, not concrete adapters. `crypto` remains in
 ### Secret read
 
 1. Authenticate and authorize against the exact resource and requested version.
-2. Durably record the successful retrieval audit event before returning any plaintext. ADR-0006 requires fail-closed disclosure if that event cannot be committed; Phase 2 has no break-glass behavior.
+2. Durably record the successful retrieval audit event before returning any plaintext. ADR-0006 requires fail-closed disclosure if that event cannot be committed; there is no secret-read audit bypass.
 3. Fetch only the authorized encrypted version, unwrap its DEK via the key provider, verify AAD and GCM tag, and return the value over TLS with `Cache-Control: no-store`.
 4. Scrub transient byte buffers where practical; Go does not guarantee reliable zeroization of all copies. Bound response sizes and avoid shared caches.
 
-### Background workflow
+### Background workflow (future design)
 
-1. API transaction writes domain state plus an outbox entry in PostgreSQL.
+The following describes a future durable job design. No domain jobs, outbox dispatcher, or Redis Streams consumers are implemented today.
+
+1. An API transaction will write domain state plus an outbox entry in PostgreSQL.
 2. Dispatcher publishes an opaque job ID to a Redis Stream and marks the outbox entry delivered. A crash at either boundary can cause duplicate publication, so consumers must be idempotent.
 3. Worker claims work, reloads authoritative job data from PostgreSQL, uses lease/attempt state and idempotency key, records progress/results in PostgreSQL, and acknowledges the stream entry only after durable completion or durable retry/dead-letter transition.
 4. Redis loss is recovered by replaying undelivered/expired outbox entries. Job payloads contain identifiers and bounded non-sensitive parameters, never secret values or raw credentials.
 
 ## Trust boundaries and data classes
 
-1. **Untrusted clients:** dashboard browser, CLI, SDK, operator, workload. TLS, authentication, authorization, validation, rate limiting, and audit apply at the API boundary.
+1. **Untrusted clients:** dashboard browser, CLI and SDK today; Operator and workload identities are future clients. TLS, authentication, authorization, validation, rate limiting, and audit apply at the API boundary.
 2. **Application processes:** API and workers can access decrypted values when executing authorized operations. Restrict process identities, debug/pprof endpoints, crash dumps, shell access, and memory inspection.
 3. **PostgreSQL:** trusted for availability and integrity, but not confidentiality of secret values. It receives ciphertext and wrapped DEKs only. Database administrators can still inspect metadata and traffic patterns.
 4. **Redis:** temporary operational state. Do not store root keys, plaintext secrets, or durable authorization truth. Configure ACLs, TLS, authentication, persistence/HA deliberately.
@@ -86,24 +96,24 @@ Domain packages depend on interfaces, not concrete adapters. `crypto` remains in
 
 ## Scale and availability model
 
-API and worker processes are stateless apart from bounded request memory; PostgreSQL, Redis, and key provider are shared services. Horizontal API scaling is safe when sessions are shared/opaque and rate-limit/job coordination is distributed. Workers scale by queue group and bounded concurrency. PostgreSQL connection pools must be sized across all replicas, not per process in isolation. Backpressure and readiness must reflect dependency health.
+API and worker processes are stateless apart from bounded request memory; PostgreSQL, Redis, and the local key provider are runtime dependencies. Horizontal API scaling requires shared session state and consistent protected key files. The worker currently runs signed audit checkpoints and health reporting; job concurrency and queue scaling are future concerns. PostgreSQL connection pools must be sized across all replicas, not per process in isolation. Readiness reflects required dependency health.
 
 Initial consistency is transactional within PostgreSQL. External side effects (KMS, credential engines, Kubernetes writes) cannot be part of a PostgreSQL transaction. Represent each operation as a durable state machine with an idempotency key, explicit retry policy, timeout, and reconciliation path. Never silently report completion when an external effect is uncertain.
 
-## Proposed repository layout
+## Current repository layout
 
 ```text
-cmd/{server,worker,migrate}/
-internal/{identity,authorization,organization,projects,environments,secrets,versioning,crypto,keymanagement,rotation,dynamicsecrets,delivery,integrations,audit,observability,recovery,platform}/
-migrations/
-api/openapi/
+cmd/{server,worker,migrate,bootstrap-admin,recovery-admin,root-keygen,audit-keygen,rivergate}/
+internal/{audit,authorization,config,cryptography,identity,keymanagement,keyprovider,secrets,server,worker,platform}/
+internal/platform/migrations/sql/
+api/openapi.yaml
+sdk/go/rivergate/
 dashboard/
-operator/
-deployments/{compose,helm}/
+compose.yaml
 docs/{architecture,decisions,operations,security}/
 ```
 
-Start the Go modules and independent build targets in Phase 1. The operator can be a separate Go module and container while retaining one monorepo. Do not create additional services or repositories before a concrete ownership/scaling requirement exists.
+Keep one Go module and create packages only when the corresponding roadmap capability starts. Operator, rotation, dynamic credentials, outbox jobs, and observability implementation are not present. Do not add separate services or repositories before a concrete ownership/scaling requirement exists.
 
 ## Milestones and exit criteria
 
@@ -111,17 +121,17 @@ Start the Go modules and independent build targets in Phase 1. The operator can 
 |---|---|---|
 | 0 Architecture | this design, ADRs, data and trust boundaries, unresolved decisions | security/key custody and tenant boundary approvals recorded |
 | 1 Foundation | **Complete:** repo, config, PG/Redis clients, migrations, API/worker shells, CI, Compose, health, dashboard and tests | developer-reported PostgreSQL/Redis integration passed; all Compose services reported healthy |
-| 2 Security foundation | **Implementation and developer verification complete:** audit, envelope encryption/key hierarchy, local root provider, OIDC human authentication, one-time bootstrap, hashed sessions, CSRF, tenant membership and default-deny authorization | user-reported unit/integration tests, lint, build and Compose validation passed; independent security review and bootstrap/OIDC smoke remain rollout gates |
+| 2 Security foundation | **Implementation present; sign-off incomplete:** audit, envelope encryption/key hierarchy, local root provider, default-deny authorization, local password setup, encrypted administrator-managed Keycloak, explicit identity mapping and bounded operator recovery | manually exercise bootstrap/OIDC/recovery, complete independent security review, close findings and record evidence |
 | 3 Core secrets | **Complete:** organization/project/environment lifecycle, secrets, versions, retrieval, rollback, metadata and inherited scoped access policies | user-reported unit/integration tests, lint, build and Compose validation passed |
-| 4 Delivery clients | **Implementation underway:** OpenAPI, CLI, Go SDK, personal token lifecycle and developer docs | manual API, token lifecycle, SDK, CLI and build verification pending |
-| 5 Dashboard | one unified management UI | complete workflows and permission/accessibility review |
-| 6 Rotation and dynamic credentials | durable worker flows and provider interfaces | retry, crash, duplicate, expiry and recovery scenarios validated |
-| 7 Operator | CRDs, workload identity, reconcile and sync | envtest/Kind and upgrade/failure tests |
-| 8 Operations and recovery | OTel, native observability, backup/restore | restore and key recovery exercise; operational SLOs defined |
-| 9 Production deployment | hardened Compose/Helm, HA, upgrade, performance | deployment verification, security/performance review, rollback plan |
+| 4 ANUBIS API, CLI and SDK | **Implementation present:** OpenAPI, CLI, Go SDK, personal token lifecycle, bootstrap/OIDC/recovery endpoints and developer docs | manual API, authentication, token lifecycle, SDK, CLI and build verification pending |
+| 5 ANUBIS management dashboard | bootstrap/OIDC/recovery, workspace and tenant hierarchy, secrets and versions, key/authorization views, essential audit logs | real API-backed workflows and permission/accessibility review; no placeholder pages |
+| 6 ANUBIS KMS, rotation and dynamic secrets | internal key lifecycle hardening, separately approved customer-facing KMS, resumable key/secret rotation, leases and provider integrations | real cryptographic/target-system operations; retry, idempotency, failure and recovery evidence |
+| 7 Kubernetes Operator | Kubebuilder, CRDs, secure auth, authorized synchronization, reconciliation/status and Helm | unit/integration, envtest/Kind, upgrade and failure/recovery tests |
+| 8 THOTH observability | OpenTelemetry, metrics/logs/traces, health, alerts and scoped integrations | real signals without sensitive/high-cardinality labels; separate from audit |
+| Final hardening and release | Compose/external dependencies, Helm, HA/scaling, performance/security review, upgrade/rollback, backup/restore and release automation | tested operational and recovery procedures plus release evidence |
 
 ## Open decisions
 
-See [decision register](../decisions/README.md). The product owner selected local root-key custody initially, organization-level KEKs, project-level encryption keys, unique DEKs per secret version, and hash-chained audit records with separately signed checkpoints. ADR-0006 requires fail-closed secret reads and explicitly defers break-glass to a future separately designed and authorized capability. ADR-0009 defines principal-bound, short-lived personal API tokens for Phase 4; independent machine identities remain future work. Audit retention, external checkpoint export, production database role separation, and customer RPO/RTO remain open. Phases 1–3 are complete based on developer-reported verification; Phase 4 manual verification remains pending. Independent security review and OIDC/bootstrap smoke remain broader rollout gates.
+See [decision register](../decisions/README.md) and the [product roadmap](../product-roadmap.md). The product owner selected local root-key custody initially, organization-level KEKs, project-level encryption keys, unique DEKs per secret version, hash-chained audit records with separately signed checkpoints, and local-password bootstrap followed by standards-based OIDC sign-in. Local password login is disabled after verified OIDC-admin handoff and is available only through explicit recovery activation (15-minute default, one-hour maximum). ADR-0006 requires fail-closed secret reads and defers any audit bypass to a separately reviewed and authorized design. ADR-0009 defines principal-bound, short-lived personal API tokens; independent machine identities remain future work. Audit retention, external checkpoint export, production database role separation and customer RPO/RTO remain open. Phase 2 sign-off and Phase 4 manual verification remain pending. Phase 3 is already implemented and reported verified; do not repeat it.
 
 The Phase 2 scope, explicit limits and exit evidence are summarized in the [security foundation closeout](phase-2-security-foundation.md). The Phase 3 routes and access policy model are described in the [secrets API contract](secrets-api.md); the Phase 4 [API, SDK and CLI guide](../api/developer-guide.md) documents developer access.

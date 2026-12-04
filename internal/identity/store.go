@@ -24,12 +24,13 @@ const (
 var ErrUnauthenticated = errors.New("authentication required")
 
 type Session struct {
-	PrincipalID string
-	Issuer      string
-	Subject     string
-	Email       string
-	Name        string
-	ExpiresAt   time.Time
+	PrincipalID            string
+	Issuer                 string
+	Subject                string
+	Email                  string
+	Name                   string
+	ExpiresAt              time.Time
+	PasswordChangeRequired bool
 }
 
 type Store struct {
@@ -100,20 +101,36 @@ func (s *Store) CreateSession(ctx context.Context, identity Identity, requestID 
 }
 
 func (s *Store) LookupSession(ctx context.Context, raw string) (Session, error) {
+	session, err := s.LookupSessionAny(ctx, raw)
+	if err != nil || session.PasswordChangeRequired {
+		return Session{}, ErrUnauthenticated
+	}
+	return session, nil
+}
+
+// LookupSessionAny permits only the session and forced-password-change routes
+// to inspect a session before the local bootstrap password is changed.
+func (s *Store) LookupSessionAny(ctx context.Context, raw string) (Session, error) {
 	if !validOpaque(raw) {
 		return Session{}, ErrUnauthenticated
 	}
 	hash := sha256.Sum256([]byte(raw))
 	var session Session
 	var status string
+	var passwordChangeRequired bool
 	err := s.pool.QueryRow(ctx, `SELECT i.principal_id, i.issuer, i.subject, i.email, i.display_name,
-		a.expires_at, i.status FROM auth_sessions a JOIN identities i USING (principal_id)
-		WHERE a.session_hash = $1 AND a.revoked_at IS NULL AND a.expires_at > now()`, hash[:]).Scan(
+		a.expires_at, i.status, COALESCE(c.password_change_required,FALSE)
+		FROM auth_sessions a JOIN identities i USING (principal_id)
+		LEFT JOIN local_credentials c USING (principal_id)
+		LEFT JOIN local_bootstrap_state bs ON bs.principal_id=c.principal_id
+		WHERE a.session_hash = $1 AND a.revoked_at IS NULL AND a.expires_at > now()
+		AND (c.principal_id IS NULL OR NOT c.login_disabled OR bs.recovery_active_until > now())`, hash[:]).Scan(
 		&session.PrincipalID, &session.Issuer, &session.Subject, &session.Email, &session.Name,
-		&session.ExpiresAt, &status)
+		&session.ExpiresAt, &status, &passwordChangeRequired)
 	if err != nil || status != "active" {
 		return Session{}, ErrUnauthenticated
 	}
+	session.PasswordChangeRequired = passwordChangeRequired
 	return session, nil
 }
 
@@ -157,93 +174,6 @@ func (s *Store) RevokeSession(ctx context.Context, raw, requestID string) error 
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return errors.New("commit session revocation")
-	}
-	return nil
-}
-
-// IssueBootstrap stores only the token digest and allows one pending credential.
-// Reissue is possible only after an unclaimed credential expires; the bootstrap
-// path can never add a second administrator after the initial claim.
-func (s *Store) IssueBootstrap(ctx context.Context, tokenHash []byte, expires time.Time, requestID string) error {
-	if len(tokenHash) != sha256.Size || !expires.After(time.Now()) || expires.After(time.Now().Add(24*time.Hour)) || requestID == "" {
-		return errors.New("invalid bootstrap credential")
-	}
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return errors.New("begin bootstrap issuance")
-	}
-	defer tx.Rollback(context.Background())
-	var administratorExists bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM system_role_bindings WHERE role = 'system_admin')`).Scan(&administratorExists); err != nil {
-		return errors.New("check initial administrator state")
-	}
-	if administratorExists {
-		return errors.New("initial system administrator has already been claimed")
-	}
-	command, err := tx.Exec(ctx, `INSERT INTO bootstrap_credentials (singleton, token_hash, expires_at)
-		VALUES (TRUE,$1,$2) ON CONFLICT (singleton) DO UPDATE SET token_hash = EXCLUDED.token_hash,
-		expires_at = EXCLUDED.expires_at, issued_at = now(), consumed_at = NULL, consumed_by = NULL
-		WHERE bootstrap_credentials.consumed_at IS NULL AND bootstrap_credentials.expires_at <= now()`, tokenHash, expires)
-	if err != nil || command.RowsAffected() != 1 {
-		return errors.New("a valid unclaimed bootstrap credential already exists")
-	}
-	if err := s.audit.AppendInTransaction(ctx, tx, audit.Event{
-		Organization: SystemOrganization, ActorType: "operator", ActorID: "local-bootstrap-command",
-		Action: "auth.bootstrap.issue", ResourceType: "bootstrap-credential", ResourceID: "initial-admin",
-		Outcome: "success", RequestID: requestID,
-	}); err != nil {
-		return fmt.Errorf("persist bootstrap issuance audit: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return errors.New("commit bootstrap issuance")
-	}
-	return nil
-}
-
-func (s *Store) ClaimBootstrap(ctx context.Context, principalID, token string, requestID string) error {
-	if principalID == "" || !validOpaque(token) || requestID == "" {
-		return errors.New("invalid bootstrap claim")
-	}
-	digest := sha256.Sum256([]byte(token))
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return errors.New("begin bootstrap claim")
-	}
-	defer tx.Rollback(context.Background())
-	var activeIdentity bool
-	if err := tx.QueryRow(ctx, `SELECT status = 'active' FROM identities WHERE principal_id = $1`, principalID).Scan(&activeIdentity); err != nil || !activeIdentity {
-		return errors.New("bootstrap claimant identity is unavailable")
-	}
-	var stored []byte
-	var expires time.Time
-	var consumed *time.Time
-	if err := tx.QueryRow(ctx, `SELECT token_hash, expires_at, consumed_at FROM bootstrap_credentials
-		WHERE singleton = TRUE AND expires_at > now() FOR UPDATE`).Scan(&stored, &expires, &consumed); err != nil || consumed != nil ||
-		len(stored) != sha256.Size || subtle.ConstantTimeCompare(stored, digest[:]) != 1 {
-		return errors.New("bootstrap credential is invalid, expired, or already consumed")
-	}
-	var administratorExists bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM system_role_bindings WHERE role = 'system_admin')`).Scan(&administratorExists); err != nil || administratorExists {
-		return errors.New("initial system administrator has already been claimed")
-	}
-	command, err := tx.Exec(ctx, `UPDATE bootstrap_credentials SET consumed_at = now(), consumed_by = $1
-		WHERE singleton = TRUE AND consumed_at IS NULL`, principalID)
-	if err != nil || command.RowsAffected() != 1 {
-		return errors.New("consume bootstrap credential")
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO system_role_bindings (principal_id, role, granted_by)
-		VALUES ($1, 'system_admin', 'one-time-bootstrap')`, principalID); err != nil {
-		return errors.New("grant initial system administrator")
-	}
-	if err := s.audit.AppendInTransaction(ctx, tx, audit.Event{
-		Organization: SystemOrganization, ActorType: "human", ActorID: principalID,
-		Action: "auth.bootstrap.claim", ResourceType: "system-role", ResourceID: "system_admin",
-		Outcome: "success", RequestID: requestID,
-	}); err != nil {
-		return fmt.Errorf("persist bootstrap claim audit: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return errors.New("commit bootstrap claim")
 	}
 	return nil
 }

@@ -1,4 +1,4 @@
-.PHONY: help dev-init root-keygen audit-keygen bootstrap-admin up down logs migrate test test-go test-frontend test-integration lint build clean
+.PHONY: help dev-init root-keygen audit-keygen bootstrap-admin recovery-activate recovery-deactivate up down logs migrate test test-go test-frontend test-integration lint build clean
 
 GOCACHE ?= $(CURDIR)/.cache/go-build
 export GOCACHE
@@ -8,7 +8,9 @@ help:
 	  'make dev-init          Generate local-only development credentials' \
 	  'make root-keygen       Generate a local root key version' \
 	  'make audit-keygen      Generate the local audit checkpoint signing key' \
-	  'make bootstrap-admin   Issue a one-time initial administrator credential' \
+	  'make bootstrap-admin   Create the one-time local bootstrap administrator' \
+	  'make recovery-activate Activate bounded operator recovery (default 15m, max 1h)' \
+	  'make recovery-deactivate Disable active operator recovery' \
 	  'make up                Start the Docker Compose development stack' \
 	  'make down              Stop the development stack' \
 	  'make migrate           Run SQL migrations against the configured database' \
@@ -27,7 +29,13 @@ audit-keygen:
 	go run ./cmd/audit-keygen --key-file .dev/secrets/audit_signing_key
 
 bootstrap-admin:
-	RIVERGATE_CONFIG_FILE=config.example.json go run ./cmd/bootstrap-admin --output .dev/secrets/bootstrap_admin_token
+	RIVERGATE_ENV=development DATABASE_HOST=127.0.0.1 DATABASE_PORT=5432 DATABASE_NAME=rivergate DATABASE_USER=rivergate DATABASE_PASSWORD_FILE=$(CURDIR)/.dev/secrets/database_password DATABASE_SSLMODE=disable go run ./cmd/bootstrap-admin --output .dev/secrets/bootstrap-admin-credentials
+
+recovery-activate:
+	RIVERGATE_ENV=development DATABASE_HOST=127.0.0.1 DATABASE_PORT=5432 DATABASE_NAME=rivergate DATABASE_USER=rivergate DATABASE_PASSWORD_FILE=$(CURDIR)/.dev/secrets/database_password DATABASE_SSLMODE=disable go run ./cmd/recovery-admin activate
+
+recovery-deactivate:
+	RIVERGATE_ENV=development DATABASE_HOST=127.0.0.1 DATABASE_PORT=5432 DATABASE_NAME=rivergate DATABASE_USER=rivergate DATABASE_PASSWORD_FILE=$(CURDIR)/.dev/secrets/database_password DATABASE_SSLMODE=disable go run ./cmd/recovery-admin deactivate
 
 up:
 	@test -f .env || $(MAKE) dev-init
@@ -67,7 +75,7 @@ lint:
 	cd dashboard && npm run lint
 
 build:
-	go build ./cmd/server ./cmd/worker ./cmd/migrate ./cmd/audit-keygen ./cmd/root-keygen ./cmd/bootstrap-admin
+	go build ./cmd/server ./cmd/worker ./cmd/migrate ./cmd/audit-keygen ./cmd/root-keygen ./cmd/bootstrap-admin ./cmd/recovery-admin
 	mkdir -p bin
 	go build -trimpath -o bin/rivergate ./cmd/rivergate
 	cd dashboard && npm run build

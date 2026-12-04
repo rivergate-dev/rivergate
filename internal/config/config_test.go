@@ -83,6 +83,7 @@ func TestLoadRejectsProductionWithoutVerifiedTLS(t *testing.T) {
 	}
 	setRequiredEnv(t, passwordFile)
 	t.Setenv("RIVERGATE_ENV", "production")
+	t.Setenv("DASHBOARD_URL", "https://rivergate.example.com")
 	t.Setenv("DATABASE_SSLMODE", "disable")
 	_, err := Load()
 	if err == nil || !strings.Contains(err.Error(), "production requires") {

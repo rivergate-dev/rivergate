@@ -30,7 +30,7 @@ func TestPasswordHashVerificationAndBounds(t *testing.T) {
 }
 
 func TestPasswordVerifierRejectsUnboundedParameters(t *testing.T) {
-	if _, err := parsePasswordHash("$argon2id$v=19$m=4294967295,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"); err == nil {
+	if _, _, _, err := parsePasswordHash("$argon2id$v=19$m=4294967295,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"); err == nil {
 		t.Fatal("oversized Argon2 parameters were accepted")
 	}
 }

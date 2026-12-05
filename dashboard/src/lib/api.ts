@@ -77,7 +77,7 @@ export class APIError extends Error {
   }
 }
 
-export const API_ORIGIN = (import.meta.env.VITE_API_ORIGIN || `${window.location.protocol}//${window.location.hostname}:8080`).replace(/\/+$/, "");
+export const API_ORIGIN = (import.meta.env.VITE_API_ORIGIN || window.location.origin).replace(/\/+$/, "");
 
 export function formValues(form: HTMLFormElement): Record<string, string> {
   const values: Record<string, string> = {};

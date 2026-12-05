@@ -2,6 +2,8 @@
 
 GOCACHE ?= $(CURDIR)/.cache/go-build
 OPERATOR_ID ?= local-operator
+INTEGRATION_DATABASE_PORT ?= 5432
+INTEGRATION_REDIS_PORT ?= 6379
 export GOCACHE
 
 help:
@@ -16,6 +18,7 @@ help:
 	  'make tidy              Tidy the Rivergate Go module' \
 	  'make test              Run core Go and dashboard unit tests' \
 	  'make test-integration  Run PostgreSQL, Redis, identity, workload, key and audit integration tests' \
+	  '  INTEGRATION_DATABASE_PORT / INTEGRATION_REDIS_PORT select the local test ports' \
 	  'make lint              Run Go vet and frontend lint' \
 	  'make build             Build Go services and dashboard'
 
@@ -53,13 +56,14 @@ test-frontend:
 
 test-integration:
 	@test -f ../rivergate-deployment/.env || $(MAKE) -C ../rivergate-deployment dev-init
-	docker compose --env-file ../rivergate-deployment/.env -f ../rivergate-deployment/compose.yaml up -d --wait postgres redis
+	POSTGRES_PORT=$(INTEGRATION_DATABASE_PORT) REDIS_PORT=$(INTEGRATION_REDIS_PORT) \
+		docker compose --env-file ../rivergate-deployment/.env -f ../rivergate-deployment/compose.yaml up -d --wait postgres redis
 	RIVERGATE_INTEGRATION=1 RIVERGATE_ENV=test \
-	DATABASE_HOST=127.0.0.1 DATABASE_PORT=5432 DATABASE_NAME=rivergate \
+	DATABASE_HOST=127.0.0.1 DATABASE_PORT=$(INTEGRATION_DATABASE_PORT) DATABASE_NAME=rivergate \
 	DATABASE_USER=rivergate DATABASE_PASSWORD_FILE=$(CURDIR)/../rivergate-deployment/.dev/secrets/database_password \
-	DATABASE_SSLMODE=disable REDIS_ADDR=127.0.0.1:6379 \
+	DATABASE_SSLMODE=disable REDIS_ADDR=127.0.0.1:$(INTEGRATION_REDIS_PORT) \
 	REDIS_PASSWORD_FILE=$(CURDIR)/../rivergate-deployment/.dev/secrets/redis_password \
-	go test -p 1 -tags=integration ./internal/platform/integration/... ./internal/identity/...
+	go test -count=1 -p 1 -tags=integration ./internal/platform/integration/... ./internal/identity/...
 
 lint:
 	go vet ./api/... ./cmd/... ./internal/...

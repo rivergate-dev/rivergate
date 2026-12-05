@@ -34,6 +34,8 @@ Developer-run verification reported on 2026-12-04 passed:
 - `make build`: Go services and dashboard production build.
 - `make -C ../rivergate-deployment config`: Compose configuration validation.
 
+The implementation agent reran `make test`, `make lint`, `make build`, and the isolated PostgreSQL/Redis integration suite on 2026-12-05; all passed. The suite still uses synthetic OIDC claims and does not replace the disposable bootstrap-to-provider OIDC/recovery smoke or an independent security review.
+
 The identity integration suite uses synthetic OIDC claims and a disposable system-role fixture. It does not exercise the retired one-time-token path or the new local bootstrap/recovery flow. A bootstrap-to-configured-provider OIDC smoke still needs a disposable database/provider. Independent reviewers should inspect OIDC/session/CSRF handling, bootstrap issuance and recovery limits, key custody and loss response, crypto/AAD contracts, tenant role decisions and query scopes, audit transaction behavior, plus backup/recovery/compromise/rotation runbooks.
 
 The user explicitly authorized Phase 3 implementation before the independent security review and bootstrap/OIDC operational smoke exercise. Those checks remain gates before broader rollout. Every secret-value read must authorize first and must not return bytes unless its durable audit success event commits.

@@ -4,14 +4,11 @@ import { APIError, API_ORIGIN, request } from "../lib/api";
 
 function AuthFrame({ children, title }: { children: ReactNode; title: string }) {
   return (
-    <main className="grid min-h-screen place-items-center bg-[#080d19] px-5 py-10 text-slate-100">
-      <section className="w-full max-w-md rounded-3xl border border-white/10 bg-[#0d1423] p-7 shadow-2xl sm:p-9">
-        <div className="mb-8 flex items-center gap-3">
-          <span className="grid size-10 place-items-center rounded-xl bg-cyan-300 text-sm font-black text-slate-950">RG</span>
-          <div>
-            <p className="text-sm font-bold tracking-[0.18em] text-white">RIVERGATE</p>
-            <p className="text-[11px] text-slate-500">ANUBIS · THOTH</p>
-          </div>
+    <main className="grid min-h-screen place-items-center bg-bg px-5 py-10 text-slate-100">
+      <section className="w-full max-w-md rounded-3xl border border-white/10 bg-surface p-7 shadow-2xl sm:p-9">
+        <div className="mb-8">
+          <img alt="Rivergate" className="h-14 w-auto" height="59" src="/rivergate-lockup.svg" width="140" />
+          <p className="mt-2 text-[11px] tracking-wide text-dim">Secrets control plane · ANUBIS · THOTH</p>
         </div>
         <h1 className="text-xl font-semibold text-white">{title}</h1>
         {children}
@@ -49,14 +46,14 @@ export function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
   const localForm = <form className="mt-7 grid gap-4" onSubmit={submit}>
     <label className="grid gap-1.5 text-sm text-slate-300">
       Username
-      <input autoComplete="username" className="rounded-lg border border-white/10 bg-black/20 px-3 py-2.5 text-white outline-none focus:border-cyan-200/50" onChange={(event) => setUsername(event.target.value)} required value={username} />
+      <input autoComplete="username" className="rounded-lg border border-white/10 bg-black/20 px-3 py-2.5 text-white outline-none focus:border-accent" onChange={(event) => setUsername(event.target.value)} required value={username} />
     </label>
     <label className="grid gap-1.5 text-sm text-slate-300">
       Password
-      <input autoComplete="current-password" className="rounded-lg border border-white/10 bg-black/20 px-3 py-2.5 text-white outline-none focus:border-cyan-200/50" onChange={(event) => setPassword(event.target.value)} required type="password" value={password} />
+      <input autoComplete="current-password" className="rounded-lg border border-white/10 bg-black/20 px-3 py-2.5 text-white outline-none focus:border-accent" onChange={(event) => setPassword(event.target.value)} required type="password" value={password} />
     </label>
     {error && <FormError>{error}</FormError>}
-    <button className="rounded-lg bg-cyan-300 px-4 py-2.5 text-sm font-semibold text-slate-950 disabled:opacity-50" disabled={busy} type="submit">
+    <button className="rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-accent-ink disabled:opacity-50" disabled={busy} type="submit">
       {busy ? "Signing in…" : oidc.data?.configured ? "Sign in with local recovery" : "Sign in with local bootstrap account"}
     </button>
   </form>;
@@ -65,7 +62,7 @@ export function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
     <AuthFrame title="Sign in to Rivergate">
       <p className="mt-2 text-sm leading-6 text-slate-400">Keycloak is used for normal sign-in after setup. Local password login is for initial setup and explicitly activated recovery.</p>
       {oidc.data?.configured ? <>
-        <a className="mt-7 block rounded-lg bg-cyan-300 px-4 py-2.5 text-center text-sm font-semibold text-slate-950 hover:bg-cyan-200" href={`${API_ORIGIN}/auth/oidc/login`}>Continue with Keycloak</a>
+        <a className="mt-7 block rounded-lg bg-accent px-4 py-2.5 text-center text-sm font-semibold text-accent-ink hover:bg-accent-hover" href={`${API_ORIGIN}/auth/oidc/login`}>Continue with Keycloak</a>
         <details className="mt-5 rounded-xl border border-white/10 p-4">
           <summary className="cursor-pointer text-sm text-slate-300">Local recovery sign-in</summary>
           {localForm}
@@ -116,7 +113,7 @@ export function PasswordChangePage({ onComplete }: { onComplete: () => void }) {
         <label className="grid gap-1.5 text-sm text-slate-300">New password<input autoComplete="new-password" className="rounded-lg border border-white/10 bg-black/20 px-3 py-2.5 text-white" minLength={12} onChange={(event) => setNext(event.target.value)} required type="password" value={next} /></label>
         <label className="grid gap-1.5 text-sm text-slate-300">Confirm new password<input autoComplete="new-password" className="rounded-lg border border-white/10 bg-black/20 px-3 py-2.5 text-white" minLength={12} onChange={(event) => setConfirm(event.target.value)} required type="password" value={confirm} /></label>
         {error && <FormError>{error}</FormError>}
-        <button className="rounded-lg bg-cyan-300 px-4 py-2.5 text-sm font-semibold text-slate-950 disabled:opacity-50" disabled={busy} type="submit">{busy ? "Updating…" : "Change password"}</button>
+        <button className="rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-accent-ink disabled:opacity-50" disabled={busy} type="submit">{busy ? "Updating…" : "Change password"}</button>
       </form>
     </AuthFrame>
   );

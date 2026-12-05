@@ -24,12 +24,8 @@ export function AppShell<V extends string>({ items, view, onSelect, readiness, u
   return (
     <div className="min-h-screen bg-bg text-text lg:grid lg:grid-cols-[248px_minmax(0,1fr)]">
       <aside className="border-b border-line bg-surface px-4 py-4 lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col lg:border-b-0 lg:border-r lg:py-5">
-        <Link className="flex items-center gap-3 px-2" to="/" aria-label="Rivergate home">
-          <span className="grid size-9 place-items-center rounded-lg bg-accent text-xs font-black tracking-tight text-accent-ink">RG</span>
-          <span>
-            <span className="block text-sm font-bold tracking-[0.16em]">RIVERGATE</span>
-            <span className="block text-[11px] text-dim">Secrets control plane</span>
-          </span>
+        <Link className="block px-2" to="/" aria-label="Rivergate home">
+          <img alt="Rivergate" className="h-9 w-auto" height="38" src="/rivergate-lockup.svg" width="90" />
         </Link>
 
         <nav aria-label="Main navigation" className="mt-6 grid gap-5 lg:flex-1 lg:overflow-y-auto">

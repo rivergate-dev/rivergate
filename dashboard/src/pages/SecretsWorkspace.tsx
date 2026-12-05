@@ -18,7 +18,7 @@ import {
 function ErrorText({ error }: { error: unknown }) {
   if (!error) return null;
   const message = error instanceof APIError ? error.message : "Rivergate could not complete the request.";
-  return <p className="rounded-lg border border-rose-400/20 bg-rose-400/5 px-3 py-2 text-sm text-rose-200" role="alert">{message}</p>;
+  return <p className="rounded-lg border border-bad/30 bg-bad-soft px-3 py-2 text-sm text-bad" role="alert">{message}</p>;
 }
 
 function localDateTime(value?: string): string {
@@ -58,20 +58,20 @@ function NewResourceForm({
   }
 
   return (
-    <div className="rounded-xl border border-white/8 bg-black/10 p-4">
-      {!open ? <button className="text-sm font-semibold text-cyan-200 hover:text-cyan-100" onClick={() => setOpen(true)} type="button">+ {title}</button> : (
+    <div className="rounded-xl border border-line bg-surface-2 p-4">
+      {!open ? <button className="text-sm font-semibold text-accent-text hover:text-text" onClick={() => setOpen(true)} type="button">+ {title}</button> : (
         <form className="grid gap-3" onSubmit={submit}>
-          <h3 className="text-sm font-semibold text-white">{title}</h3>
+          <h3 className="text-sm font-semibold text-text">{title}</h3>
           {fields.map((field) => (
-            <label className="grid gap-1 text-xs text-slate-400" key={field.key}>
+            <label className="grid gap-1 text-xs text-muted" key={field.key}>
               {field.label}
-              <input autoComplete="off" className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-2 text-sm text-white outline-none focus:border-cyan-200/50" name={field.key} pattern={field.pattern} required={field.required !== false} />
+              <input autoComplete="off" className="rounded-lg border border-line-strong bg-bg px-3 py-2 text-sm text-text outline-none focus:border-accent-strong" name={field.key} pattern={field.pattern} required={field.required !== false} />
             </label>
           ))}
           <ErrorText error={error} />
           <div className="flex gap-2">
-            <button className="rounded-lg bg-cyan-300 px-3 py-2 text-xs font-semibold text-slate-950 disabled:opacity-50" disabled={busy} type="submit">{busy ? "Saving…" : "Save"}</button>
-            <button className="rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-300" onClick={() => { setOpen(false); setError(null); }} type="button">Cancel</button>
+            <button className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-accent-ink disabled:opacity-50" disabled={busy} type="submit">{busy ? "Saving…" : "Save"}</button>
+            <button className="rounded-lg border border-line-strong px-3 py-2 text-xs text-muted" onClick={() => { setOpen(false); setError(null); }} type="button">Cancel</button>
           </div>
         </form>
       )}
@@ -107,10 +107,10 @@ function ResourceEditor({
     setError(null);
     try { await onDelete(); } catch (cause) { setError(cause); } finally { setBusy(false); }
   }
-  return <div className="mt-3 rounded-xl border border-white/8 bg-black/10 p-3">
-    {!editing ? <div className="flex flex-wrap items-center justify-between gap-3"><span className="text-xs text-slate-400">Manage selected {title.toLowerCase()}</span><div className="flex gap-3"><button className="text-xs text-cyan-200" onClick={() => setEditing(true)} type="button">Edit</button>{onDelete && <button className="text-xs text-rose-300" disabled={busy} onClick={() => void remove()} type="button">Delete</button>}</div></div> : <form className="grid gap-3 sm:grid-cols-2" onSubmit={save}>
-      {fields.map((field) => <label className="grid gap-1 text-xs text-slate-400" key={field.key}>{field.label}<input autoComplete="off" className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-2 text-sm text-white" defaultValue={field.value} name={field.key} required={field.key === "display_name"} /></label>)}
-      <ErrorText error={error} /><div className="flex gap-2 sm:col-span-2"><button className="rounded-lg bg-cyan-300 px-3 py-2 text-xs font-semibold text-slate-950 disabled:opacity-50" disabled={busy} type="submit">{busy ? "Saving…" : "Save changes"}</button><button className="rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-300" onClick={() => setEditing(false)} type="button">Cancel</button></div>
+  return <div className="mt-3 rounded-xl border border-line bg-surface-2 p-3">
+    {!editing ? <div className="flex flex-wrap items-center justify-between gap-3"><span className="text-xs text-muted">Manage selected {title.toLowerCase()}</span><div className="flex gap-3"><button className="text-xs text-accent-text" onClick={() => setEditing(true)} type="button">Edit</button>{onDelete && <button className="text-xs text-bad" disabled={busy} onClick={() => void remove()} type="button">Delete</button>}</div></div> : <form className="grid gap-3 sm:grid-cols-2" onSubmit={save}>
+      {fields.map((field) => <label className="grid gap-1 text-xs text-muted" key={field.key}>{field.label}<input autoComplete="off" className="rounded-lg border border-line-strong bg-bg px-3 py-2 text-sm text-text" defaultValue={field.value} name={field.key} required={field.key === "display_name"} /></label>)}
+      <ErrorText error={error} /><div className="flex gap-2 sm:col-span-2"><button className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-accent-ink disabled:opacity-50" disabled={busy} type="submit">{busy ? "Saving…" : "Save changes"}</button><button className="rounded-lg border border-line-strong px-3 py-2 text-xs text-muted" onClick={() => setEditing(false)} type="button">Cancel</button></div>
     </form>}
     {!editing && <ErrorText error={error} />}
   </div>;
@@ -239,25 +239,25 @@ export function SecretsWorkspace({ organization }: { organization: Organization 
   return (
     <section className="grid gap-6">
       <header>
-        <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-cyan-200">ANUBIS · Secrets Engine</p>
-        <h2 className="mt-2 text-2xl font-semibold text-white">Secret workspace</h2>
-        <p className="mt-2 text-sm text-slate-400">Values are fetched only when you explicitly reveal them. Rivergate does not cache plaintext in the dashboard query store.</p>
+        <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-accent-text">ANUBIS · Secrets Engine</p>
+        <h2 className="mt-2 text-2xl font-semibold text-text">Secret workspace</h2>
+        <p className="mt-2 text-sm text-muted">Values are fetched only when you explicitly reveal them. Rivergate does not cache plaintext in the dashboard query store.</p>
       </header>
 
-      <section className="grid gap-4 rounded-2xl border border-white/8 bg-[#0d1423] p-5 md:grid-cols-3" aria-label="Resource hierarchy">
-        <label className="grid gap-2 text-xs text-slate-400">Project
-          <select className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-2.5 text-sm text-white" onChange={(event) => { setProjectID(event.target.value); setEnvironmentID(""); setSelectedSecretID(""); setRevealed(null); }} value={projectID}>
+      <section className="grid gap-4 rounded-2xl border border-line bg-surface p-5 md:grid-cols-3" aria-label="Resource hierarchy">
+        <label className="grid gap-2 text-xs text-muted">Project
+          <select className="rounded-lg border border-line-strong bg-bg px-3 py-2.5 text-sm text-text" onChange={(event) => { setProjectID(event.target.value); setEnvironmentID(""); setSelectedSecretID(""); setRevealed(null); }} value={projectID}>
             <option value="">Select project</option>{projects.data?.items.map((item) => <option key={item.id} value={item.id}>{item.display_name} · {item.slug}</option>)}
           </select>
           <ErrorText error={projects.error} />
         </label>
-        <label className="grid gap-2 text-xs text-slate-400">Environment
-          <select className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-2.5 text-sm text-white" disabled={!projectID} onChange={(event) => { setEnvironmentID(event.target.value); setSelectedSecretID(""); setRevealed(null); }} value={environmentID}>
+        <label className="grid gap-2 text-xs text-muted">Environment
+          <select className="rounded-lg border border-line-strong bg-bg px-3 py-2.5 text-sm text-text" disabled={!projectID} onChange={(event) => { setEnvironmentID(event.target.value); setSelectedSecretID(""); setRevealed(null); }} value={environmentID}>
             <option value="">Select environment</option>{environments.data?.items.map((item) => <option key={item.id} value={item.id}>{item.display_name} · {item.slug}</option>)}
           </select>
           <ErrorText error={environments.error} />
         </label>
-        <div className="flex items-end text-xs text-slate-500">{project && environment ? `${project.display_name} / ${environment.display_name}` : "Choose a project and environment."}</div>
+        <div className="flex items-end text-xs text-dim">{project && environment ? `${project.display_name} / ${environment.display_name}` : "Choose a project and environment."}</div>
         {project && <div className="md:col-span-3"><ResourceEditor key={project.id} title="Project" fields={[{ key: "display_name", label: "Display name", value: project.display_name }, { key: "description", label: "Description", value: project.description }]} onSave={async (values) => {
           await request(projectPath(organization.id, project.id), "PUT", values);
           await client.invalidateQueries({ queryKey: ["projects", organization.id] });
@@ -294,55 +294,55 @@ export function SecretsWorkspace({ organization }: { organization: Organization 
       </div>}
 
       {environment && <div className="grid gap-6 xl:grid-cols-[minmax(240px,0.75fr)_minmax(0,1.25fr)]">
-        <section className="rounded-2xl border border-white/8 bg-[#0d1423] p-5" aria-labelledby="secrets-list-heading">
+        <section className="rounded-2xl border border-line bg-surface p-5" aria-labelledby="secrets-list-heading">
           <div className="flex items-center justify-between gap-3">
-            <h3 className="font-semibold text-white" id="secrets-list-heading">Secrets</h3>
-            <button className="text-xs text-cyan-200" onClick={() => { setSelectedSecretID(""); setRevealed(null); setEditing(true); }} type="button">+ New</button>
+            <h3 className="font-semibold text-text" id="secrets-list-heading">Secrets</h3>
+            <button className="text-xs text-accent-text" onClick={() => { setSelectedSecretID(""); setRevealed(null); setEditing(true); }} type="button">+ New</button>
           </div>
           <ErrorText error={secrets.error} />
           <div className="mt-4 grid gap-1">
             {secretItems.map((item) => (
-              <button className={`rounded-lg px-3 py-2.5 text-left ${selectedSecretID === item.id ? "bg-cyan-200/10 text-white" : "text-slate-300 hover:bg-white/5"}`} key={item.id} onClick={() => { setSelectedSecretID(item.id); setRevealed(null); setEditing(false); }} type="button">
-                <span className="block text-sm font-medium">{item.name}</span><span className="mt-1 block text-[10px] text-slate-500">Version {item.version} · {item.type}</span>
+              <button className={`rounded-lg px-3 py-2.5 text-left ${selectedSecretID === item.id ? "bg-accent-soft text-text" : "text-muted hover:bg-surface-2"}`} key={item.id} onClick={() => { setSelectedSecretID(item.id); setRevealed(null); setEditing(false); }} type="button">
+                <span className="block text-sm font-medium">{item.name}</span><span className="mt-1 block text-[10px] text-dim">Version {item.version} · {item.type}</span>
               </button>
             ))}
-            {secretItems.length === 0 && <p className="py-4 text-xs text-slate-500">No secrets in this environment.</p>}
+            {secretItems.length === 0 && <p className="py-4 text-xs text-dim">No secrets in this environment.</p>}
           </div>
-          {secrets.hasNextPage && <button className="mt-3 text-xs text-cyan-200 disabled:opacity-50" disabled={secrets.isFetchingNextPage} onClick={() => void secrets.fetchNextPage()} type="button">{secrets.isFetchingNextPage ? "Loading…" : "Load more"}</button>}
+          {secrets.hasNextPage && <button className="mt-3 text-xs text-accent-text disabled:opacity-50" disabled={secrets.isFetchingNextPage} onClick={() => void secrets.fetchNextPage()} type="button">{secrets.isFetchingNextPage ? "Loading…" : "Load more"}</button>}
         </section>
 
-        <section className="grid content-start gap-5 rounded-2xl border border-white/8 bg-[#0d1423] p-5" aria-label="Secret details">
+        <section className="grid content-start gap-5 rounded-2xl border border-line bg-surface p-5" aria-label="Secret details">
           {(editing || selectedSecret) ? <>
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div><h3 className="font-semibold text-white">{editing ? (selectedSecret ? "Update secret" : "Create secret") : selectedSecret?.name}</h3>
-                {selectedSecret && <p className="mt-1 text-xs text-slate-500">Current version {selectedSecret.version} · updated {new Date(selectedSecret.updated_at).toLocaleString()}</p>}
+              <div><h3 className="font-semibold text-text">{editing ? (selectedSecret ? "Update secret" : "Create secret") : selectedSecret?.name}</h3>
+                {selectedSecret && <p className="mt-1 text-xs text-dim">Current version {selectedSecret.version} · updated {new Date(selectedSecret.updated_at).toLocaleString()}</p>}
               </div>
-              {selectedSecret && !editing && <div className="flex gap-2"><button className="text-xs text-cyan-200" onClick={() => setEditing(true)} type="button">Edit</button><button className="text-xs text-rose-300" onClick={softDelete} type="button">Delete</button></div>}
+              {selectedSecret && !editing && <div className="flex gap-2"><button className="text-xs text-accent-text" onClick={() => setEditing(true)} type="button">Edit</button><button className="text-xs text-bad" onClick={softDelete} type="button">Delete</button></div>}
             </div>
             {editing ? <form className="grid gap-3" onSubmit={submitSecret}>
-              <label className="grid gap-1 text-xs text-slate-400">Name<input autoComplete="off" className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-2 text-sm text-white" defaultValue={selectedSecret?.name ?? ""} name="name" required /></label>
-              <label className="grid gap-1 text-xs text-slate-400">Description<input autoComplete="off" className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-2 text-sm text-white" defaultValue={selectedSecret?.description ?? ""} name="description" /></label>
-              <label className="grid gap-1 text-xs text-slate-400">Type<select className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-2 text-sm text-white" defaultValue={selectedSecret?.type ?? "generic"} name="type">{["generic", "database", "api_key", "password", "certificate", "json"].map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
-              <label className="grid gap-1 text-xs text-slate-400">Tags, comma separated<input autoComplete="off" className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-2 text-sm text-white" defaultValue={selectedSecret?.tags?.join(", ") ?? ""} name="tags" /></label>
-              <label className="grid gap-1 text-xs text-slate-400">Expires at<input className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-2 text-sm text-white" defaultValue={localDateTime(selectedSecret?.expires_at)} name="expires_at" type="datetime-local" /></label>
-              <label className="grid gap-1 text-xs text-slate-400">Secret value<textarea autoComplete="off" className="min-h-28 rounded-lg border border-white/10 bg-[#080d19] px-3 py-2 text-sm text-white" name="value" required spellCheck={false} /></label>
-              {selectedSecret && <p className="text-[11px] text-slate-500">Saving creates a new immutable version. The current value is not prefilled.</p>}
+              <label className="grid gap-1 text-xs text-muted">Name<input autoComplete="off" className="rounded-lg border border-line-strong bg-bg px-3 py-2 text-sm text-text" defaultValue={selectedSecret?.name ?? ""} name="name" required /></label>
+              <label className="grid gap-1 text-xs text-muted">Description<input autoComplete="off" className="rounded-lg border border-line-strong bg-bg px-3 py-2 text-sm text-text" defaultValue={selectedSecret?.description ?? ""} name="description" /></label>
+              <label className="grid gap-1 text-xs text-muted">Type<select className="rounded-lg border border-line-strong bg-bg px-3 py-2 text-sm text-text" defaultValue={selectedSecret?.type ?? "generic"} name="type">{["generic", "database", "api_key", "password", "certificate", "json"].map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
+              <label className="grid gap-1 text-xs text-muted">Tags, comma separated<input autoComplete="off" className="rounded-lg border border-line-strong bg-bg px-3 py-2 text-sm text-text" defaultValue={selectedSecret?.tags?.join(", ") ?? ""} name="tags" /></label>
+              <label className="grid gap-1 text-xs text-muted">Expires at<input className="rounded-lg border border-line-strong bg-bg px-3 py-2 text-sm text-text" defaultValue={localDateTime(selectedSecret?.expires_at)} name="expires_at" type="datetime-local" /></label>
+              <label className="grid gap-1 text-xs text-muted">Secret value<textarea autoComplete="off" className="min-h-28 rounded-lg border border-line-strong bg-bg px-3 py-2 text-sm text-text" name="value" required spellCheck={false} /></label>
+              {selectedSecret && <p className="text-[11px] text-dim">Saving creates a new immutable version. The current value is not prefilled.</p>}
               <ErrorText error={secretError} />
-              <div className="flex gap-2"><button className="rounded-lg bg-cyan-300 px-3 py-2 text-xs font-semibold text-slate-950 disabled:opacity-50" disabled={secretBusy} type="submit">{secretBusy ? "Saving…" : "Save version"}</button><button className="rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-300" onClick={() => { setEditing(false); setSecretError(null); }} type="button">Cancel</button></div>
+              <div className="flex gap-2"><button className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-accent-ink disabled:opacity-50" disabled={secretBusy} type="submit">{secretBusy ? "Saving…" : "Save version"}</button><button className="rounded-lg border border-line-strong px-3 py-2 text-xs text-muted" onClick={() => { setEditing(false); setSecretError(null); }} type="button">Cancel</button></div>
             </form> : selectedSecret && <>
-              <div className="grid gap-1 text-sm"><p className="text-slate-300">{selectedSecret.description || "No description"}</p><p className="text-xs text-slate-500">Tags: {selectedSecret.tags?.join(", ") || "none"}</p><p className="text-xs text-slate-500">Expires: {selectedSecret.expires_at ? new Date(selectedSecret.expires_at).toLocaleString() : "never"}</p></div>
-              <div className="flex flex-wrap gap-2"><button className="rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-200" onClick={revealValue} type="button">Reveal current value</button>{currentReveal && <button className="rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-200" onClick={() => setRevealed(null)} type="button">Hide value</button>}</div>
-              {currentReveal && <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-amber-300/20 bg-amber-300/5 p-3 text-sm text-amber-100" aria-label={`Revealed secret version ${currentReveal.version}`}>{currentReveal.value}</pre>}
+              <div className="grid gap-1 text-sm"><p className="text-muted">{selectedSecret.description || "No description"}</p><p className="text-xs text-dim">Tags: {selectedSecret.tags?.join(", ") || "none"}</p><p className="text-xs text-dim">Expires: {selectedSecret.expires_at ? new Date(selectedSecret.expires_at).toLocaleString() : "never"}</p></div>
+              <div className="flex flex-wrap gap-2"><button className="rounded-lg border border-line-strong px-3 py-2 text-xs text-text" onClick={revealValue} type="button">Reveal current value</button>{currentReveal && <button className="rounded-lg border border-line-strong px-3 py-2 text-xs text-text" onClick={() => setRevealed(null)} type="button">Hide value</button>}</div>
+              {currentReveal && <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-warn/30 bg-warn-soft p-3 text-sm text-warn" aria-label={`Revealed secret version ${currentReveal.version}`}>{currentReveal.value}</pre>}
               <ErrorText error={secretError} />
               <div>
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Version history</h4>
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-muted">Version history</h4>
                 <div className="mt-2 grid gap-2">
                   {versions.data?.items.map((version) => (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-black/10 px-3 py-2" key={version.id}>
-                      <span className="text-xs text-slate-300">v{version.number} · {new Date(version.created_at).toLocaleString()}</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-2 px-3 py-2" key={version.id}>
+                      <span className="text-xs text-muted">v{version.number} · {new Date(version.created_at).toLocaleString()}</span>
                       <div className="flex gap-3">
                         {version.number !== selectedSecret.version && <>
-                          <button className="text-xs text-slate-300" onClick={async () => {
+                          <button className="text-xs text-muted" onClick={async () => {
                             if (!organization) return;
                             setSecretError(null);
                             try {
@@ -350,7 +350,7 @@ export function SecretsWorkspace({ organization }: { organization: Organization 
                               setRevealed({ value: result.value, organizationID: organization.id, projectID, environmentID, secretID: selectedSecret.id, version: version.number });
                             } catch (cause) { setSecretError(cause); }
                           }} type="button">Reveal</button>
-                          <button className="text-xs text-cyan-200" onClick={() => rollback(version.number)} type="button">Roll back</button>
+                          <button className="text-xs text-accent-text" onClick={() => rollback(version.number)} type="button">Roll back</button>
                         </>}
                       </div>
                     </div>
@@ -367,5 +367,5 @@ export function SecretsWorkspace({ organization }: { organization: Organization 
 }
 
 export function EmptyPanel({ title, detail }: { title: string; detail: string }) {
-  return <div className="rounded-2xl border border-dashed border-white/12 bg-white/[0.02] p-7"><h3 className="font-medium text-slate-200">{title}</h3><p className="mt-2 text-sm leading-6 text-slate-500">{detail}</p></div>;
+  return <div className="rounded-2xl border border-dashed border-line-strong bg-surface-2 p-7"><h3 className="font-medium text-text">{title}</h3><p className="mt-2 text-sm leading-6 text-dim">{detail}</p></div>;
 }

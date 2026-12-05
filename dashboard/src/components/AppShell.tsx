@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { LogOut } from "lucide-react";
 import { cn } from "../lib/utils";
 import { Button, StatusPill } from "./ui";
+import { Logo, ThemeToggle } from "./Brand";
 
 export type NavItem<V extends string> = { id: V; label: string; group: string; icon: ComponentType<{ className?: string }> };
 export type Readiness = "ready" | "checking" | "unavailable";
@@ -25,7 +26,7 @@ export function AppShell<V extends string>({ items, view, onSelect, readiness, u
     <div className="min-h-screen bg-bg text-text lg:grid lg:grid-cols-[248px_minmax(0,1fr)]">
       <aside className="border-b border-line bg-surface px-4 py-4 lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col lg:border-b-0 lg:border-r lg:py-5">
         <Link className="block px-2" to="/" aria-label="Rivergate home">
-          <img alt="Rivergate" className="h-9 w-auto" height="38" src="/rivergate-lockup.svg" width="90" />
+          <Logo />
         </Link>
 
         <nav aria-label="Main navigation" className="mt-6 grid gap-5 lg:flex-1 lg:overflow-y-auto">
@@ -39,12 +40,12 @@ export function AppShell<V extends string>({ items, view, onSelect, readiness, u
                   return (
                     <button
                       aria-current={active ? "page" : undefined}
-                      className={cn("flex w-full items-center gap-3 rounded-lg border-l-2 px-3 py-2 text-left text-[13px] font-medium transition", active ? "border-accent bg-surface-2 text-text" : "border-transparent text-muted hover:bg-surface-2/60 hover:text-text")}
+                      className={cn("flex w-full items-center gap-3 rounded-lg border-l-2 px-3 py-2 text-left text-[13px] font-medium transition", active ? "border-accent-strong bg-surface-2 text-text" : "border-transparent text-muted hover:bg-surface-2/60 hover:text-text")}
                       key={item.id}
                       onClick={() => onSelect(item.id)}
                       type="button"
                     >
-                      <Icon className={cn("size-4 shrink-0", active ? "text-accent" : "text-dim")} />
+                      <Icon className={cn("size-4 shrink-0", active ? "text-accent-strong" : "text-dim")} />
                       {item.label}
                     </button>
                   );
@@ -68,6 +69,7 @@ export function AppShell<V extends string>({ items, view, onSelect, readiness, u
           <div className="flex flex-wrap items-center gap-3">
             {organizationPicker}
             <span className="max-w-48 truncate text-xs text-muted" title={userLabel}>{userLabel}</span>
+            <ThemeToggle />
             <Button onClick={onSignOut} variant="ghost"><LogOut className="size-3.5" aria-hidden="true" />Sign out</Button>
           </div>
         </header>

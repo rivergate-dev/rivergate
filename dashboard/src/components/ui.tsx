@@ -26,7 +26,7 @@ export function PageHeader({ eyebrow, title, description, id, actions }: { eyebr
   return (
     <header className="flex flex-wrap items-end justify-between gap-4">
       <div className="max-w-3xl">
-        {eyebrow && <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-accent">{eyebrow}</p>}
+        {eyebrow && <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-accent-text">{eyebrow}</p>}
         <h2 className="mt-1.5 text-2xl font-semibold tracking-tight text-text" id={id}>{title}</h2>
         {description && <p className="mt-2 text-sm leading-6 text-muted">{description}</p>}
       </div>
@@ -95,7 +95,7 @@ export function Meter({ value, max, label, warnAt = 0.9 }: { value: number; max:
   const hot = ratio >= warnAt;
   return (
     <div role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={max} aria-valuenow={value} className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
-      <div className={cn("h-full rounded-full transition-[width]", hot ? "bg-warn" : "bg-accent")} style={{ width: `${ratio * 100}%` }} />
+      <div className={cn("h-full rounded-full transition-[width]", hot ? "bg-warn" : "bg-accent-strong")} style={{ width: `${ratio * 100}%` }} />
     </div>
   );
 }

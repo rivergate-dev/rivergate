@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 220">
+  <defs>
+    <clipPath id="cube-silhouette">
+      <path d="M110 38 L169 72 L169 144 L110 178 L51 144 L51 72 Z"/>
+    </clipPath>
+  </defs>
+  <g stroke-linejoin="round">
+    <path d="M110 12 L190 58 L190 151 L110 198 L30 151 L30 58 Z" fill="none" stroke="#777780" stroke-width="9"/>
+    <path d="M110 38 L169 72 L110 106 L51 72 Z" fill="#FFF1D6"/>
+    <path d="M51 72 L110 106 L110 178 L51 144 Z" fill="#35C6A3"/>
+    <path d="M169 72 L110 106 L110 178 L169 144 Z" fill="#6657D9"/>
+    <g clip-path="url(#cube-silhouette)">
+      <path d="M51 72 L110 106 L169 72 M110 106 V178" fill="none" stroke="#05070d" stroke-width="4" stroke-linecap="butt" stroke-linejoin="round"/>
+    </g>
+    <circle cx="110" cy="106" r="10" fill="#05070d"/>
+  </g>
+  <text x="235" y="132" fill="#0b1220" font-family="Inter,Arial,sans-serif" font-size="72" font-weight="700" letter-spacing="-3" textLength="270" lengthAdjust="spacingAndGlyphs">Rivergate</text>
+</svg>

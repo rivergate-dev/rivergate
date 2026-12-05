@@ -4,7 +4,7 @@ import { APIError, orgPath, request, type Member, type Organization, type Policy
 
 function Failure({ error }: { error: unknown }) {
   if (!error) return null;
-  return <p className="mt-3 text-sm text-rose-200" role="alert">{error instanceof APIError ? error.message : "The request could not be completed."}</p>;
+  return <p className="mt-3 text-sm text-bad" role="alert">{error instanceof APIError ? error.message : "The request could not be completed."}</p>;
 }
 
 export function AccessPage({ organization }: { organization: Organization | null }) {
@@ -73,50 +73,50 @@ export function AccessPage({ organization }: { organization: Organization | null
     });
   }
 
-  if (!organization) return <section className="rounded-2xl border border-dashed border-white/12 p-7 text-sm text-slate-400">Select an organization to view memberships and scoped access policies.</section>;
+  if (!organization) return <section className="rounded-2xl border border-dashed border-line-strong p-7 text-sm text-muted">Select an organization to view memberships and scoped access policies.</section>;
 
   return (
     <section className="grid gap-6">
-      <header><p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-cyan-200">ANUBIS · Authorization</p><h2 className="mt-2 text-2xl font-semibold text-white">Access control</h2><p className="mt-2 text-sm text-slate-400">Rivergate enforces organization membership and scoped roles on every API request.</p></header>
+      <header><p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-accent-text">ANUBIS · Authorization</p><h2 className="mt-2 text-2xl font-semibold text-text">Access control</h2><p className="mt-2 text-sm text-muted">Rivergate enforces organization membership and scoped roles on every API request.</p></header>
       <Failure error={error} />
       <div className="grid gap-6 xl:grid-cols-2">
-        <section className="rounded-2xl border border-white/8 bg-[#0d1423] p-5" aria-labelledby="members-title">
-          <h3 className="font-semibold text-white" id="members-title">Organization members</h3>
-          <p className="mt-1 text-xs text-slate-500">Add an identity by its exact Rivergate principal ID. The person must sign in through OIDC at least once first.</p>
+        <section className="rounded-2xl border border-line bg-surface p-5" aria-labelledby="members-title">
+          <h3 className="font-semibold text-text" id="members-title">Organization members</h3>
+          <p className="mt-1 text-xs text-dim">Add an identity by its exact Rivergate principal ID. The person must sign in through OIDC at least once first.</p>
           <form className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto_auto]" onSubmit={grantMember}>
-            <label className="grid gap-1 text-xs text-slate-400">Principal ID<input className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-2 text-sm text-white" onChange={(event) => setPrincipal(event.target.value)} required value={principal} /></label>
-            <label className="grid gap-1 text-xs text-slate-400">Role<select className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-2 text-sm text-white" onChange={(event) => setMemberRole(event.target.value)} value={memberRole}>{["owner", "admin", "developer", "secret_reader", "auditor", "operator"].map((role) => <option key={role}>{role}</option>)}</select></label>
-            <button className="self-end rounded-lg bg-cyan-300 px-3 py-2 text-xs font-semibold text-slate-950 disabled:opacity-50" disabled={busy} type="submit">Grant membership</button>
+            <label className="grid gap-1 text-xs text-muted">Principal ID<input className="rounded-lg border border-line-strong bg-bg px-3 py-2 text-sm text-text" onChange={(event) => setPrincipal(event.target.value)} required value={principal} /></label>
+            <label className="grid gap-1 text-xs text-muted">Role<select className="rounded-lg border border-line-strong bg-bg px-3 py-2 text-sm text-text" onChange={(event) => setMemberRole(event.target.value)} value={memberRole}>{["owner", "admin", "developer", "secret_reader", "auditor", "operator"].map((role) => <option key={role}>{role}</option>)}</select></label>
+            <button className="self-end rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-accent-ink disabled:opacity-50" disabled={busy} type="submit">Grant membership</button>
           </form>
           {members.error && <Failure error={members.error} />}
-          <div className="mt-5 divide-y divide-white/6">
+          <div className="mt-5 divide-y divide-line">
             {members.data?.items.map((item) => <div className="flex flex-wrap items-center justify-between gap-3 py-3" key={item.principal_id}>
-              <div><p className="text-sm text-slate-200">{item.display_name || item.email || item.principal_id}</p><p className="mt-1 font-mono text-[10px] text-slate-500">{item.principal_id} · {item.role} · {item.status}</p></div>
-              {item.status === "active" && <button className="text-xs text-rose-300" onClick={() => void revokeMember(item)} type="button">Remove</button>}
+              <div><p className="text-sm text-text">{item.display_name || item.email || item.principal_id}</p><p className="mt-1 font-mono text-[10px] text-dim">{item.principal_id} · {item.role} · {item.status}</p></div>
+              {item.status === "active" && <button className="text-xs text-bad" onClick={() => void revokeMember(item)} type="button">Remove</button>}
             </div>)}
-            {members.data?.items.length === 0 && <p className="py-5 text-xs text-slate-500">No memberships found.</p>}
+            {members.data?.items.length === 0 && <p className="py-5 text-xs text-dim">No memberships found.</p>}
           </div>
         </section>
 
-        <section className="rounded-2xl border border-white/8 bg-[#0d1423] p-5" aria-labelledby="policies-title">
-          <h3 className="font-semibold text-white" id="policies-title">Scoped policy bindings</h3>
-          <p className="mt-1 text-xs text-slate-500">Choose a resource scope and view or change explicit role bindings.</p>
+        <section className="rounded-2xl border border-line bg-surface p-5" aria-labelledby="policies-title">
+          <h3 className="font-semibold text-text" id="policies-title">Scoped policy bindings</h3>
+          <p className="mt-1 text-xs text-dim">Choose a resource scope and view or change explicit role bindings.</p>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            <label className="grid gap-1 text-xs text-slate-400">Scope type<select className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-2 text-sm text-white" onChange={(event) => setScopeType(event.target.value)} value={scopeType}>{["project", "environment", "secret"].map((type) => <option key={type}>{type}</option>)}</select></label>
-            <label className="grid gap-1 text-xs text-slate-400">Scope ID<input className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-2 text-sm text-white" onChange={(event) => setScopeID(event.target.value)} placeholder="Resource ID" value={scopeID} /></label>
+            <label className="grid gap-1 text-xs text-muted">Scope type<select className="rounded-lg border border-line-strong bg-bg px-3 py-2 text-sm text-text" onChange={(event) => setScopeType(event.target.value)} value={scopeType}>{["project", "environment", "secret"].map((type) => <option key={type}>{type}</option>)}</select></label>
+            <label className="grid gap-1 text-xs text-muted">Scope ID<input className="rounded-lg border border-line-strong bg-bg px-3 py-2 text-sm text-text" onChange={(event) => setScopeID(event.target.value)} placeholder="Resource ID" value={scopeID} /></label>
           </div>
           <form className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto_auto]" onSubmit={grantPolicy}>
-            <label className="grid gap-1 text-xs text-slate-400">Principal ID<input className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-2 text-sm text-white" onChange={(event) => setPolicyPrincipal(event.target.value)} required value={policyPrincipal} /></label>
-            <label className="grid gap-1 text-xs text-slate-400">Role<select className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-2 text-sm text-white" onChange={(event) => setPolicyRole(event.target.value)} value={policyRole}>{["owner", "admin", "developer", "secret_reader", "auditor", "operator"].map((role) => <option key={role}>{role}</option>)}</select></label>
-            <button className="self-end rounded-lg bg-cyan-300 px-3 py-2 text-xs font-semibold text-slate-950 disabled:opacity-50" disabled={busy || !scopeID.trim()} type="submit">Grant policy</button>
+            <label className="grid gap-1 text-xs text-muted">Principal ID<input className="rounded-lg border border-line-strong bg-bg px-3 py-2 text-sm text-text" onChange={(event) => setPolicyPrincipal(event.target.value)} required value={policyPrincipal} /></label>
+            <label className="grid gap-1 text-xs text-muted">Role<select className="rounded-lg border border-line-strong bg-bg px-3 py-2 text-sm text-text" onChange={(event) => setPolicyRole(event.target.value)} value={policyRole}>{["owner", "admin", "developer", "secret_reader", "auditor", "operator"].map((role) => <option key={role}>{role}</option>)}</select></label>
+            <button className="self-end rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-accent-ink disabled:opacity-50" disabled={busy || !scopeID.trim()} type="submit">Grant policy</button>
           </form>
           <Failure error={policies.error} />
-          <div className="mt-5 divide-y divide-white/6">
+          <div className="mt-5 divide-y divide-line">
             {policies.data?.items.map((item) => <div className="flex flex-wrap items-center justify-between gap-3 py-3" key={item.id}>
-              <div><p className="text-sm text-slate-200">{item.role} · {item.status}</p><p className="mt-1 font-mono text-[10px] text-slate-500">{item.principal_id} · {item.scope_type}:{item.scope_id}</p></div>
-              {item.status === "active" && <button className="text-xs text-rose-300" onClick={() => void revokePolicy(item)} type="button">Revoke</button>}
+              <div><p className="text-sm text-text">{item.role} · {item.status}</p><p className="mt-1 font-mono text-[10px] text-dim">{item.principal_id} · {item.scope_type}:{item.scope_id}</p></div>
+              {item.status === "active" && <button className="text-xs text-bad" onClick={() => void revokePolicy(item)} type="button">Revoke</button>}
             </div>)}
-            {scopeID && policies.data?.items.length === 0 && <p className="py-5 text-xs text-slate-500">No bindings for this scope.</p>}
+            {scopeID && policies.data?.items.length === 0 && <p className="py-5 text-xs text-dim">No bindings for this scope.</p>}
           </div>
         </section>
       </div>

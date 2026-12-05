@@ -1,18 +1,20 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router";
+import { Activity, FolderKey, History, KeyRound, LayoutDashboard, ShieldCheck, Users, Building2, Boxes } from "lucide-react";
 import { AccessPage } from "./pages/AccessPage";
 import { LoginPage, PasswordChangePage } from "./pages/AuthPages";
 import { PlatformAdminPage } from "./pages/PlatformAdminPage";
 import { ObservabilityPage } from "./pages/ObservabilityPage";
 import { SecurityPage } from "./pages/SecurityPage";
 import { EmptyPanel, SecretsWorkspace } from "./pages/SecretsWorkspace";
-import { APIError, formValues, getSession, orgPath, request, type Organization, type Session } from "./lib/api";
+import { AppShell, type NavItem, type Readiness } from "./components/AppShell";
+import { Alert, Button, Card, CardHeader, EmptyState, PageHeader, Stat, StatusPill } from "./components/ui";
+import { APIError, formValues, getSession, orgPath, request, type AuditEntry, type KeyMetadata, type Organization, type Project, type Session } from "./lib/api";
 
 type View = "overview" | "secrets" | "access" | "security" | "platform" | "thoth";
 
 function FullPageMessage({ title, detail, onRetry }: { title: string; detail: string; onRetry?: () => void }) {
-  return <main className="grid min-h-screen place-items-center bg-[#080d19] px-5 text-slate-100"><section className="max-w-lg rounded-2xl border border-white/10 bg-[#0d1423] p-7"><h1 className="text-lg font-semibold text-white">{title}</h1><p className="mt-2 text-sm leading-6 text-slate-400">{detail}</p>{onRetry && <button className="mt-5 rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-200" onClick={onRetry} type="button">Retry</button>}</section></main>;
+  return <main className="grid min-h-screen place-items-center bg-bg px-5 text-text"><Card className="max-w-lg p-7"><h1 className="text-lg font-semibold">{title}</h1><p className="mt-2 text-sm leading-6 text-muted">{detail}</p>{onRetry && <Button className="mt-5" onClick={onRetry}>Retry</Button>}</Card></main>;
 }
 
 export default function App() {
@@ -64,61 +66,42 @@ function Dashboard({ session, onSignedOut }: { session: Session; onSignedOut: ()
     }
   }
 
-  const navigation: Array<{ id: View; label: string; group: string }> = [
-    { id: "overview", label: "Overview", group: "Rivergate" },
-    { id: "secrets", label: "ANUBIS · Secrets Engine", group: "Product" },
-    { id: "access", label: "Access control", group: "Product" },
-    { id: "security", label: "Keys and audit", group: "Product" },
+  const navigation: NavItem<View>[] = [
+    { id: "overview", label: "Overview", group: "Rivergate", icon: LayoutDashboard },
+    { id: "secrets", label: "ANUBIS · Secrets Engine", group: "Product", icon: KeyRound },
+    { id: "access", label: "Access control", group: "Product", icon: Users },
+    { id: "security", label: "Keys and audit", group: "Product", icon: ShieldCheck },
     ...(session.system_admin ? [
-      { id: "platform" as const, label: "Platform administration", group: "Administration" },
-      { id: "thoth" as const, label: "THOTH · Observability", group: "Administration" },
+      { id: "platform" as const, label: "Platform administration", group: "Administration", icon: Building2 },
+      { id: "thoth" as const, label: "THOTH · Observability", group: "Administration", icon: Activity },
     ] : []),
   ];
+  const readiness: Readiness = health.isSuccess ? "ready" : health.isPending ? "checking" : "unavailable";
+  const orgScoped = view === "overview" || view === "secrets" || view === "access" || view === "security";
+
+  const picker = orgScoped ? (
+    <label className="text-xs text-muted">
+      <span className="sr-only">Organization</span>
+      <select aria-label="Organization" className="max-w-56 rounded-lg border border-line-strong bg-surface px-3 py-2 text-xs text-text" onChange={(event) => setOrganizationID(event.target.value)} value={organization?.id ?? ""}>
+        <option value="">Select organization</option>
+        {organizations.data?.items.map((item) => <option key={item.id} value={item.id}>{item.display_name}</option>)}
+      </select>
+    </label>
+  ) : null;
 
   return (
-    <div className="min-h-screen bg-[#080d19] text-slate-100 lg:grid lg:grid-cols-[260px_minmax(0,1fr)]">
-      <aside className="border-b border-white/10 bg-[#0b1221] px-5 py-5 lg:flex lg:min-h-screen lg:flex-col lg:border-b-0 lg:border-r lg:px-4 lg:py-6">
-        <Link className="flex items-center gap-3 px-2" to="/" aria-label="Rivergate home">
-          <span className="grid size-10 place-items-center rounded-xl bg-cyan-300 text-sm font-black tracking-tight text-slate-950">RG</span>
-          <span><span className="block text-sm font-bold tracking-[0.18em] text-white">RIVERGATE</span><span className="mt-0.5 block text-[11px] text-slate-500">Secrets control plane</span></span>
-        </Link>
-        <div className="mt-8"><p className="px-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-500">Workspace</p>
-          <nav aria-label="Main navigation" className="mt-3 grid gap-1">
-            {navigation.map((item) => <div key={item.id}>
-              {navigation.findIndex((entry) => entry.group === item.group) === navigation.indexOf(item) && <p className="mb-1 mt-4 px-3 text-[9px] uppercase tracking-[0.18em] text-slate-600">{item.group}</p>}
-              <button aria-current={view === item.id ? "page" : undefined} className={`w-full rounded-xl px-3 py-2.5 text-left text-xs font-medium transition ${view === item.id ? "bg-white/[0.08] text-white ring-1 ring-inset ring-white/10" : "text-slate-400 hover:bg-white/[0.04] hover:text-white"}`} onClick={() => setView(item.id)} type="button">{item.label}</button>
-            </div>)}
-          </nav>
-        </div>
-        <div className="mt-7 rounded-xl border border-white/8 bg-white/[0.025] p-3.5 lg:mt-auto">
-          <div className="flex items-center justify-between gap-3"><span className="text-xs font-medium text-slate-300">Platform health</span><span className={`size-2 rounded-full ${health.isSuccess ? "bg-emerald-400" : health.isPending ? "bg-amber-300" : "bg-rose-400"}`} /></div>
-          <p className="mt-2 text-[11px] leading-5 text-slate-500" role="status" aria-live="polite">{health.isSuccess ? "API, PostgreSQL, and Redis are ready" : health.isPending ? "Checking services" : "API or a required service is unavailable"}</p>
-        </div>
-        <p className="mt-5 px-2 text-[10px] text-slate-600">RIVERGATE · ANUBIS + THOTH</p>
-      </aside>
-
-      <div className="min-w-0">
-        <header className="flex min-h-[76px] flex-wrap items-center justify-between gap-3 border-b border-white/8 px-6 py-3 sm:px-9">
-          <div><p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-500">Rivergate workspace</p><h1 className="mt-1 text-sm font-semibold text-slate-100">{navigation.find((item) => item.id === view)?.label}</h1></div>
-          <div className="flex flex-wrap items-center gap-3">
-            {(view === "overview" || view === "secrets" || view === "access" || view === "security") && <label className="text-xs text-slate-400"><span className="sr-only">Organization</span><select aria-label="Organization" className="max-w-56 rounded-lg border border-white/10 bg-[#0d1423] px-3 py-2 text-xs text-slate-200" onChange={(event) => setOrganizationID(event.target.value)} value={organization?.id ?? ""}><option value="">Select organization</option>{organizations.data?.items.map((item) => <option key={item.id} value={item.id}>{item.display_name}</option>)}</select></label>}
-            <span className="max-w-48 truncate text-xs text-slate-400">{session.name || session.email || session.principal_id}</span>
-            <button className="rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-300 hover:bg-white/5" onClick={() => void signOut()} type="button">Sign out</button>
-          </div>
-        </header>
-        <main className="mx-auto w-full max-w-7xl px-5 py-7 sm:px-8 sm:py-9">
-          {signOutError && <p className="mb-4 rounded-lg border border-rose-400/20 bg-rose-400/5 p-3 text-sm text-rose-200" role="alert">{signOutError}</p>}
-          {organizations.error && view !== "overview" && <p className="mb-4 rounded-lg border border-rose-400/20 bg-rose-400/5 p-3 text-sm text-rose-200" role="alert">{organizations.error instanceof APIError ? organizations.error.message : "Organizations could not be loaded."}</p>}
-          {view === "overview" && <Overview session={session} organization={organization} organizations={organizations.data?.items ?? []} organizationsError={organizations.error} readiness={health.isSuccess} onCreateOrganization={createOrganization} />}
-          {view === "secrets" && <SecretsWorkspace key={organization?.id ?? "none"} organization={organization} />}
-          {view === "access" && <AccessPage key={organization?.id ?? "none"} organization={organization} />}
-          {view === "security" && <SecurityPage key={organization?.id ?? "none"} organization={organization} />}
-          {view === "platform" && (session.system_admin ? <PlatformAdminPage /> : <EmptyPanel title="Platform administrator access required" detail="This area is available only to explicitly granted system administrators." />)}
-          {view === "thoth" && (session.system_admin ? <ObservabilityPage /> : <EmptyPanel title="Platform administrator access required" detail="Operational telemetry is available only to explicitly granted system administrators." />)}
-        </main>
-        <footer className="border-t border-white/8 px-6 py-5 text-center text-[10px] text-slate-600">RIVERGATE · ANUBIS Secrets Engine · THOTH health</footer>
+    <AppShell items={navigation} onSelect={setView} onSignOut={() => void signOut()} organizationPicker={picker} readiness={readiness} userLabel={session.name || session.email || session.principal_id} view={view}>
+      <div className="grid gap-6">
+        {signOutError && <Alert tone="bad" title={signOutError} />}
+        {organizations.error && view !== "overview" && <Alert tone="bad" title={organizations.error instanceof APIError ? organizations.error.message : "Organizations could not be loaded."} />}
+        {view === "overview" && <Overview session={session} organization={organization} organizations={organizations.data?.items ?? []} organizationsError={organizations.error} readiness={health.isSuccess} onCreateOrganization={createOrganization} onNavigate={setView} />}
+        {view === "secrets" && <SecretsWorkspace key={organization?.id ?? "none"} organization={organization} />}
+        {view === "access" && <AccessPage key={organization?.id ?? "none"} organization={organization} />}
+        {view === "security" && <SecurityPage key={organization?.id ?? "none"} organization={organization} />}
+        {view === "platform" && (session.system_admin ? <PlatformAdminPage /> : <EmptyPanel title="Platform administrator access required" detail="This area is available only to explicitly granted system administrators." />)}
+        {view === "thoth" && (session.system_admin ? <ObservabilityPage /> : <EmptyPanel title="Platform administrator access required" detail="Operational telemetry is available only to explicitly granted system administrators." />)}
       </div>
-    </div>
+    </AppShell>
   );
 }
 
@@ -129,6 +112,7 @@ function Overview({
   organizationsError,
   readiness,
   onCreateOrganization,
+  onNavigate,
 }: {
   session: Session;
   organization: Organization | null;
@@ -136,6 +120,7 @@ function Overview({
   organizationsError: unknown;
   readiness: boolean;
   onCreateOrganization: (event: FormEvent<HTMLFormElement>) => Promise<void>;
+  onNavigate: (view: View) => void;
 }) {
   const [createError, setCreateError] = useState("");
   const [creating, setCreating] = useState(false);
@@ -146,29 +131,73 @@ function Overview({
     try { await onCreateOrganization(event); } catch (cause) { setCreateError(cause instanceof APIError ? cause.message : "The organization could not be created."); } finally { setCreating(false); }
   }
 
+  const noAccess = organizations.length === 0 && !organizationsError;
   return (
-    <section className="grid gap-7">
-      <div className="rounded-3xl border border-white/8 bg-[radial-gradient(ellipse_at_top_left,_var(--tw-gradient-stops))] from-cyan-400/[0.11] via-[#101a2c] to-[#0d1423] p-7 sm:p-10">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-cyan-200">Rivergate system overview</p>
-        <h2 className="mt-4 text-3xl font-semibold leading-tight tracking-tight text-white sm:text-4xl">Welcome{session.name ? `, ${session.name}` : ""}.</h2>
-        <p className="mt-4 max-w-3xl text-sm leading-7 text-slate-300">Manage tenant-scoped secrets through ANUBIS. This overview uses live readiness and organization data; it does not display synthetic metrics.</p>
-      </div>
-      <div className="grid gap-4 md:grid-cols-3">
-        <StatusCard title="Rivergate API" value={readiness ? "Ready" : "Unavailable"} detail="Live readiness endpoint" healthy={readiness} />
-        <StatusCard title="Organizations" value={organizationsError ? "Unavailable" : String(organizations.length)} detail="Organizations available to this identity" healthy={!organizationsError} />
-        <StatusCard title="THOTH" value="Telemetry active" detail="Live API health and request measurements are available to system administrators." healthy={readiness} />
-      </div>
-      {organizations.length === 0 && !organizationsError && <div className="rounded-2xl border border-white/8 bg-[#0d1423] p-5"><h3 className="font-semibold text-white">No organization access</h3><p className="mt-2 text-sm text-slate-400">An organization owner must grant your identity membership. System administrators can create a tenant below.</p></div>}
-      {session.system_admin && <form className="grid gap-3 rounded-2xl border border-white/8 bg-[#0d1423] p-5 sm:grid-cols-3" onSubmit={submit}>
-        <div className="sm:col-span-3"><h3 className="font-semibold text-white">{organizations.length === 0 ? "Create the first organization" : "Create organization"}</h3><p className="mt-1 text-xs text-slate-500">Creating a tenant also provisions its organization key and grants you owner access.</p></div>
-        <label className="grid gap-1 text-xs text-slate-400">Slug<input autoComplete="off" className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-2 text-sm text-white" name="slug" pattern="[a-z][a-z0-9-]{0,62}" required /></label>
-        <label className="grid gap-1 text-xs text-slate-400">Display name<input autoComplete="off" className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-2 text-sm text-white" name="display_name" required /></label>
-        <button className="self-end rounded-lg bg-cyan-300 px-3 py-2 text-xs font-semibold text-slate-950 disabled:opacity-50" disabled={creating} type="submit">{creating ? "Creating…" : "Create organization"}</button>
-        {createError && <p className="text-sm text-rose-200 sm:col-span-3" role="alert">{createError}</p>}
-      </form>}
+    <>
+      <PageHeader
+        eyebrow="Rivergate system overview"
+        title={`Welcome${session.name ? `, ${session.name}` : ""}.`}
+        description="Live readiness and organization data only. Nothing on this page is synthetic."
+        actions={<StatusPill tone={readiness ? "ok" : "bad"}>{readiness ? "Platform ready" : "Platform unavailable"}</StatusPill>}
+      />
+      {Boolean(organizationsError) && <Alert tone="bad" title={organizationsError instanceof APIError ? organizationsError.message : "Organizations could not be loaded."} />}
+
+      {organization ? <OrganizationSummary organization={organization} onNavigate={onNavigate} /> : (
+        <div className="grid gap-4 md:grid-cols-2">
+          <Stat icon={Building2} label="Organizations" value={organizationsError ? "Unavailable" : String(organizations.length)} detail="Organizations available to this identity" tone={organizationsError ? "warn" : "neutral"} />
+          <Stat icon={Activity} label="Rivergate API" value={readiness ? "Ready" : "Unavailable"} detail="Live readiness endpoint" tone={readiness ? "ok" : "bad"} />
+        </div>
+      )}
+
+      {noAccess && !session.system_admin && <EmptyState title="No organization access" detail="An organization owner must grant your identity membership before you can see projects, keys or audit events." />}
+
+      {session.system_admin && (
+        <Card>
+          <CardHeader title={organizations.length === 0 ? "Create the first organization" : "Create organization"} description="Creating a tenant also provisions its organization key and grants you owner access." />
+          <form className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end" onSubmit={submit}>
+            <label className="grid gap-1 text-xs text-muted">Slug<input autoComplete="off" className="rounded-lg border border-line-strong bg-bg px-3 py-2 text-sm text-text" name="slug" pattern="[a-z][a-z0-9-]{0,62}" required /></label>
+            <label className="grid gap-1 text-xs text-muted">Display name<input autoComplete="off" className="rounded-lg border border-line-strong bg-bg px-3 py-2 text-sm text-text" name="display_name" required /></label>
+            <Button disabled={creating} type="submit" variant="primary">{creating ? "Creating…" : "Create organization"}</Button>
+          </form>
+          {createError && <p className="mt-3 text-sm text-bad" role="alert">{createError}</p>}
+        </Card>
+      )}
       {organization && <OrganizationDetails organization={organization} />}
-      {Boolean(organizationsError) && <p className="rounded-lg border border-rose-400/20 bg-rose-400/5 p-3 text-sm text-rose-200" role="alert">{organizationsError instanceof APIError ? organizationsError.message : "Organizations could not be loaded."}</p>}
-    </section>
+    </>
+  );
+}
+
+function OrganizationSummary({ organization, onNavigate }: { organization: Organization; onNavigate: (view: View) => void }) {
+  const projects = useQuery({ queryKey: ["projects", organization.id], queryFn: () => request<{ items: Project[] }>(`${orgPath(organization.id)}/projects`), retry: false });
+  const keys = useQuery({ queryKey: ["keys", organization.id], queryFn: () => request<{ items: KeyMetadata[] }>(`${orgPath(organization.id)}/keys`), retry: false });
+  const audit = useQuery({ queryKey: ["audit-preview", organization.id], queryFn: () => request<{ items: AuditEntry[] }>(`${orgPath(organization.id)}/audit?limit=6`), retry: false });
+
+  const activeKeys = keys.data?.items.filter((key) => key.status === "active").length;
+  const failures = audit.data?.items.filter((entry) => entry.outcome !== "success").length ?? 0;
+  return (
+    <>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <Stat icon={Boxes} label="Projects" value={projects.isSuccess ? projects.data.items.length : projects.isError ? "Unavailable" : "…"} detail={organization.display_name} />
+        <Stat icon={FolderKey} label="Active keys" value={keys.isSuccess ? activeKeys : keys.isError ? "Unavailable" : "…"} detail="Key metadata only; no key material is shown" />
+        <Stat icon={History} label="Non-success in last 6 events" value={audit.isSuccess ? failures : audit.isError ? "Unavailable" : "…"} detail="Denied or failed outcomes in the latest audit entries" tone={failures > 0 ? "warn" : "neutral"} />
+      </div>
+      <Card aria-labelledby="recent-audit">
+        <CardHeader id="recent-audit" title="Recent audit events" description="Latest entries from the append-only audit chain." action={<Button onClick={() => onNavigate("security")} variant="ghost">View all</Button>} />
+        {audit.isPending && <p className="text-sm text-dim">Loading audit events…</p>}
+        {audit.isError && <p className="text-sm text-muted">Audit events are not available to this identity.</p>}
+        {audit.isSuccess && audit.data.items.length === 0 && <p className="text-sm text-dim">No audit events recorded yet.</p>}
+        {audit.isSuccess && audit.data.items.length > 0 && (
+          <ul className="divide-y divide-line">
+            {audit.data.items.map((entry) => (
+              <li className="flex flex-wrap items-center justify-between gap-2 py-2.5" key={entry.id}>
+                <div className="min-w-0"><p className="truncate text-sm text-text">{entry.action}</p><p className="truncate font-mono text-[11px] text-dim">{entry.resource_type} · #{entry.sequence}</p></div>
+                <div className="flex items-center gap-3"><StatusPill tone={entry.outcome === "success" ? "ok" : "warn"}>{entry.outcome}</StatusPill><time className="tabular text-[11px] text-dim" dateTime={entry.occurred_at}>{new Date(entry.occurred_at).toLocaleString()}</time></div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+    </>
   );
 }
 
@@ -191,9 +220,14 @@ function OrganizationDetails({ organization }: { organization: Organization }) {
       setBusy(false);
     }
   }
-  return <section className="rounded-2xl border border-white/8 bg-[#0d1423] p-5"><p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">Selected organization</p><p className="mt-1 font-mono text-xs text-slate-500">{organization.slug} · {organization.id}</p><form className="mt-4 flex flex-wrap items-end gap-3" onSubmit={update}><label className="grid min-w-64 flex-1 gap-1 text-xs text-slate-400">Display name<input className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-2 text-sm text-white" defaultValue={organization.display_name} key={organization.id + organization.display_name} name="display_name" required /></label><button className="rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-200 disabled:opacity-50" disabled={busy} type="submit">{busy ? "Saving…" : "Update name"}</button></form>{error && <p className="mt-3 text-sm text-rose-200" role="alert">{error}</p>}</section>;
-}
-
-function StatusCard({ title, value, detail, healthy }: { title: string; value: string; detail: string; healthy: boolean }) {
-  return <article className="rounded-2xl border border-white/8 bg-[#0d1423] p-5"><div className="flex items-center justify-between gap-3"><h3 className="text-sm font-medium text-slate-300">{title}</h3><span className={`size-2 rounded-full ${healthy ? "bg-emerald-400" : "bg-slate-500"}`} /></div><p className="mt-4 text-2xl font-semibold text-white">{value}</p><p className="mt-2 text-xs leading-5 text-slate-500">{detail}</p></article>;
+  return (
+    <Card>
+      <CardHeader title="Selected organization" description={`${organization.slug} · ${organization.id}`} />
+      <form className="flex flex-wrap items-end gap-3" onSubmit={update}>
+        <label className="grid min-w-64 flex-1 gap-1 text-xs text-muted">Display name<input className="rounded-lg border border-line-strong bg-bg px-3 py-2 text-sm text-text" defaultValue={organization.display_name} key={organization.id + organization.display_name} name="display_name" required /></label>
+        <Button disabled={busy} type="submit">{busy ? "Saving…" : "Update name"}</Button>
+      </form>
+      {error && <p className="mt-3 text-sm text-bad" role="alert">{error}</p>}
+    </Card>
+  );
 }

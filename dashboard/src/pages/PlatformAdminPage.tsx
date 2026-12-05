@@ -98,7 +98,7 @@ export function PlatformAdminPage() {
           {identities.data?.items.length === 0 && <p className="py-4 text-xs text-slate-500">No identities have signed in yet.</p>}
         </div>
       </section>
-      <aside className="rounded-xl border border-amber-300/15 bg-amber-300/[0.04] p-4 text-xs leading-5 text-amber-100/80">Local password recovery is activated out of band with the operator CLI. This screen cannot enable recovery. It defaults to 15 minutes, with a one-hour maximum.</aside>
+      <aside className="rounded-xl border border-amber-300/15 bg-amber-300/[0.04] p-4 text-xs leading-5 text-amber-100/80">Local password recovery is activated out of band with the recovery-admin command. This screen cannot enable recovery. It defaults to 15 minutes, with a one-hour maximum.</aside>
     </section>
   );
 }

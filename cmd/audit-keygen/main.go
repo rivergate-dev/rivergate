@@ -9,7 +9,7 @@ import (
 )
 
 func main() {
-	keyFile := flag.String("key-file", ".dev/secrets/audit_signing_key", "private audit checkpoint signing key path")
+	keyFile := flag.String("key-file", "../rivergate-deployment/.dev/secrets/audit_signing_key", "private audit checkpoint signing key path")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, "unexpected positional arguments")

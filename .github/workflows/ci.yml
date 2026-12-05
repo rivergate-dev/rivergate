@@ -22,12 +22,9 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - run: go test ./api/... ./cmd/... ./internal/... ./sdk/...
-      - run: go vet ./api/... ./cmd/... ./internal/... ./sdk/...
-      - run: go build ./cmd/server ./cmd/worker ./cmd/migrate ./cmd/rivergate
-      - run: cd operator && go test ./...
-      - run: cd operator && go vet ./...
-      - run: cd operator && go build ./cmd/rivergate-operator
+      - run: go test ./api/... ./cmd/... ./internal/...
+      - run: go vet ./api/... ./cmd/... ./internal/...
+      - run: go build ./cmd/server ./cmd/worker ./cmd/migrate
 
   dashboard:
     name: Dashboard checks
@@ -46,11 +43,3 @@ jobs:
       - run: npm run lint
       - run: npm test -- --run
       - run: npm run build
-
-  compose:
-    name: Compose configuration
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: ./scripts/dev-init.sh
-      - run: docker compose config --quiet

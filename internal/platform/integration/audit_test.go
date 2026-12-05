@@ -121,7 +121,7 @@ func TestAuditAppendChainAndSignedCheckpoint(t *testing.T) {
 
 	keyPath := cfg.AuditSigningKeyFile
 	if keyPath == "" {
-		keyPath = ".dev/secrets/audit_signing_key"
+		keyPath = "../../../rivergate-deployment/.dev/secrets/audit_signing_key"
 	}
 	var signer *signing.Local
 	if _, err := os.Stat(keyPath); err == nil {

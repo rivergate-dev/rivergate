@@ -8,7 +8,7 @@
   "worker_health_url": "",
   "log_level": "info",
   "log_format": "json",
-  "root_key_dir": ".dev/secrets/root-keys",
+  "root_key_dir": "../rivergate-deployment/.dev/secrets/root-keys",
   "audit_signing_key_file": "",
   "audit_checkpoint_interval": "5m",
   "read_header_timeout": "5s",
@@ -21,12 +21,12 @@
     "port": 5432,
     "name": "rivergate",
     "user": "rivergate",
-    "password_file": ".dev/secrets/database_password",
+    "password_file": "../rivergate-deployment/.dev/secrets/database_password",
     "ssl_mode": "disable"
   },
   "redis": {
     "addr": "127.0.0.1:6379",
-    "password_file": ".dev/secrets/redis_password",
+    "password_file": "../rivergate-deployment/.dev/secrets/redis_password",
     "db": 0,
     "tls": false
   }

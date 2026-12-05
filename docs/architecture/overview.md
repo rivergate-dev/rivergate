@@ -89,7 +89,7 @@ A general outbox dispatcher and Redis Streams consumers are future work for work
 
 ## Trust boundaries and data classes
 
-1. **Untrusted clients:** dashboard browser, CLI and SDK today; Operator and workload identities are future clients. TLS, authentication, authorization, validation, rate limiting, and audit apply at the API boundary.
+1. **Untrusted clients:** dashboard browser, CLI, SDK and Kubernetes Operator. TLS, authentication, authorization, validation, rate limiting, and audit apply at the API boundary.
 2. **Application processes:** API and workers can access decrypted values when executing authorized operations. Restrict process identities, debug/pprof endpoints, crash dumps, shell access, and memory inspection.
 3. **PostgreSQL:** trusted for availability and integrity, but not confidentiality of secret values. It receives ciphertext and wrapped DEKs only. Database administrators can still inspect metadata and traffic patterns.
 4. **Redis:** temporary operational state. Do not store root keys, plaintext secrets, or durable authorization truth. Configure ACLs, TLS, authentication, persistence/HA deliberately.
@@ -106,17 +106,18 @@ Initial consistency is transactional within PostgreSQL. External side effects (K
 ## Current repository layout
 
 ```text
-cmd/{server,worker,migrate,bootstrap-admin,recovery-admin,root-keygen,audit-keygen,rivergate}/
+cmd/{server,worker,migrate,bootstrap-admin,recovery-admin,root-keygen,audit-keygen}/
 internal/{audit,authorization,config,cryptography,dynamiccredentials,identity,keymanagement,keyprovider,secrets,server,worker,platform}/
 internal/platform/migrations/sql/
 api/openapi.yaml
-sdk/go/rivergate/
+go.mod
 dashboard/
-compose.yaml
-docs/{architecture,decisions,operations,security}/
+docs/{architecture,decisions,operations}/
 ```
 
-Keep one Go module and create packages only when the corresponding roadmap capability starts. Phase 6 currently includes project/org/root key rewrap, PostgreSQL dynamic credential leases, and scheduled static-secret replacement requests. Automated checks were developer-reported passing on 2026-12-04; manual rotation/recovery exercises remain open. DEK-compromise re-encryption, additional dynamic providers, a general outbox/Redis Streams system, the Operator and expanded observability remain open. Do not add separate services or repositories before a concrete ownership/scaling requirement exists.
+The CLI, Go SDK, Kubernetes Operator, Helm chart, deployment files, and public website live in sibling repositories: `rivergate-cli`, `rivergate-sdk-go`, `rivergate-operator`, `rivergate-helm`, `rivergate-deployment`, and `rivergate-website`. The SDK package is at the root of its module. The backend remains one modular Go service with API and worker processes; repository boundaries do not imply separate runtime services.
+
+Keep the backend as one Go module and create packages only when the corresponding roadmap capability starts. Phase 6 currently includes project/org/root key rewrap, PostgreSQL dynamic credential leases, and scheduled static-secret replacement requests. Automated checks were developer-reported passing on 2026-12-04; manual rotation/recovery exercises remain open. DEK-compromise re-encryption, additional dynamic providers, and a general outbox/Redis Streams system remain open.
 
 ## Milestones and exit criteria
 

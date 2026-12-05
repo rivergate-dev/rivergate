@@ -4,27 +4,24 @@
 
 ## Repository layout
 
-- `cmd/server`, `cmd/worker`, `cmd/migrate`, `cmd/root-keygen`, `cmd/audit-keygen`, `cmd/bootstrap-admin`, `cmd/recovery-admin`, `cmd/rivergate`: Go processes, key and identity provisioning commands, operator recovery CLI and public API CLI.
-- `api/openapi.yaml`, `sdk/go/rivergate`: canonical OpenAPI contract and Go SDK.
+- `cmd/server`, `cmd/worker`, `cmd/migrate`, `cmd/root-keygen`, `cmd/audit-keygen`, `cmd/bootstrap-admin`, `cmd/recovery-admin`: Go services and key/identity provisioning commands.
+- `api/openapi.yaml`: canonical OpenAPI contract served by the API.
 - `internal/`: configuration, platform adapters, identity, authorization, cryptography, key management, secret APIs and the THOTH observability foundation.
 - `internal/platform/migrations/sql`: ordered, embedded PostgreSQL migrations.
-- `dashboard/`: React, TypeScript, Vite, Tailwind CSS, TanStack Query and routing foundation.
+- `dashboard/`: Rivergate's authenticated product dashboard (React, TypeScript and Vite). It is part of this application repo and is not the public rivergate.dev website.
 - `docs/architecture`, `docs/decisions`: system design and accepted ADRs.
 - `docs/product-roadmap.md`: ANUBIS/THOTH scope, phase status and roadmap boundaries.
-- `docs/operations`: local development and operational guidance.
-- `docs/operations/phase-8-observability.md`: THOTH metrics, OTLP and live health verification.
-- `deployments/observability`: Prometheus scrape and alert-rule examples; no bundled metrics backend or dashboard.
-- `deployments`: Docker Compose development stack. The Kubernetes Operator Helm chart is under `operator/helm/rivergate-operator`.
-- `operator/`: Kubernetes controller-runtime Operator, Kubebuilder-style API types/markers, CRDs, reconciliation code and Helm chart.
+- `docs/operations`: application, security, and feature-specific operational guidance.
+
+The project modules are split into sibling repositories: [`rivergate-cli`](../rivergate-cli), [`rivergate-sdk-go`](../rivergate-sdk-go), [`rivergate-operator`](../rivergate-operator), [`rivergate-helm`](../rivergate-helm), and [`rivergate-deployment`](../rivergate-deployment). [`rivergate-website`](../rivergate-website) is reserved for the public rivergate.dev site. The CLI and Operator use the sibling SDK checkout through local module replacements.
 
 ## Local development
 
 ```sh
-make dev-init
-make up
+make -C ../rivergate-deployment up
 ```
 
-See [local development](docs/operations/development.md) for prerequisites, configuration, tests, migrations and cleanup.
+The deployment `up` target creates local credentials and keys on a fresh workspace. See [local development](../rivergate-deployment/docs/operations/development.md) for prerequisites, configuration, migrations and cleanup.
 
 ## Phase 1 status: complete
 
@@ -42,11 +39,11 @@ The API supports organization, project, environment and secret lifecycle operati
 
 ## Phase 4 status: implementation present; manual verification pending
 
-Phase 4 includes the served OpenAPI 3.1 contract, expiring personal API token lifecycle, bearer authentication for public API routes, a Go SDK and a Go CLI, plus local bootstrap, Keycloak OIDC configuration and identity mapping endpoints. Tokens are principal-bound and inherit current Rivergate policies. See the [API, SDK and CLI developer guide](docs/api/developer-guide.md) and [ADR-0009](docs/decisions/0009-personal-api-tokens.md). The CLI is built to `bin/rivergate` by `make build`. Manual verification is pending.
+Phase 4 includes the served OpenAPI 3.1 contract, expiring personal API token lifecycle, bearer authentication for public API routes, a Go SDK and a Go CLI, plus local bootstrap, Keycloak OIDC configuration and identity mapping endpoints. Tokens are principal-bound and inherit current Rivergate policies. See the [API, SDK and CLI developer guide](docs/api/developer-guide.md) and [ADR-0009](docs/decisions/0009-personal-api-tokens.md). The CLI is maintained in the sibling `rivergate-cli` and `rivergate-sdk-go` repos. Manual verification is pending.
 
 ## Phase 5 status: developer-reported checks passed; manual workflow review pending
 
-The dashboard provides local bootstrap sign-in and forced password change, configured OIDC sign-in, organization and project/environment administration, secret metadata and version workflows, explicit secret reveal, membership and policy administration, key metadata, audit events, and live dependency health. Platform administrators configure OIDC and manage identity status and system-admin grants. Bounded recovery remains available only through the operator CLI. The developer reported passing unit/integration tests, lint, build and Compose validation on 2026-12-04; browser workflow review remains open. See the [Phase 5 dashboard smoke guide](docs/operations/phase-5-dashboard-smoke.md). Phase 2 security review and bootstrap/OIDC sign-off gates remain open.
+The dashboard provides local bootstrap sign-in and forced password change, configured OIDC sign-in, organization and project/environment administration, secret metadata and version workflows, explicit secret reveal, membership and policy administration, key metadata, audit events, and live dependency health. Platform administrators configure OIDC and manage identity status and system-admin grants. Bounded recovery remains available only through the `recovery-admin` CLI. The developer reported passing unit/integration tests, lint, build and Compose validation on 2026-12-04; browser workflow review remains open. See the [Phase 5 dashboard smoke guide](docs/operations/phase-5-dashboard-smoke.md). Phase 2 security review and bootstrap/OIDC sign-off gates remain open.
 
 ## Phase 6 status: in progress
 
@@ -54,11 +51,11 @@ Project-key rotation activates a new project key and rewraps historical DEKs thr
 
 ## Phase 7 status: implementation present; live workload smoke pending
 
-The Operator is in `operator/`. It uses controller-runtime, Kubebuilder API markers and versioned CRDs for `RivergateStore` and `RivergateSecret`, with reconciliation and namespaced RBAC packaged in the Helm chart. Automated controller tests, envtest, workload database integration, Kind RBAC checks and chart rollout were developer-reported passing. A live Kind token-exchange/secret-delivery, source-update/revocation, and upgrade/recovery exercise remains open. See the [Operator guide](operator/README.md) and [architecture](docs/architecture/operator.md).
+The Operator is maintained in the sibling `rivergate-operator` repo and its chart in `rivergate-helm`. It uses controller-runtime, Kubebuilder API markers and versioned CRDs for `RivergateStore` and `RivergateSecret`, with reconciliation and namespaced RBAC packaged in the chart. Automated controller tests, envtest, workload database integration, Kind RBAC checks and chart rollout were developer-reported passing. A live Kind token-exchange/secret-delivery, source-update/revocation, and upgrade/recovery exercise remains open. See the [Operator guide](../rivergate-operator/README.md) and [architecture](../rivergate-operator/docs/architecture.md).
 
 ## Phase 8 status: automated checks reported passing; local smoke pending
 
-THOTH includes live API/worker metrics, OTLP export, dependency and pool health, worker telemetry, and a system-admin observability view. The developer reported `make test`, `make test-integration`, `make lint`, `make build`, and `docker compose config --quiet` passing on 2026-12-04. The local Compose metrics/dashboard smoke remains pending; see the [THOTH verification guide](docs/operations/phase-8-observability.md).
+THOTH includes live API/worker metrics, OTLP export, dependency and pool health, worker telemetry, and a system-admin observability view. The developer reported `make test`, `make test-integration`, `make lint`, `make build`, and `docker compose config --quiet` passing on 2026-12-04. The local Compose metrics/dashboard smoke remains pending; see the [THOTH verification guide](../rivergate-deployment/docs/operations/phase-8-observability.md).
 
 **Authentication flow:** `make bootstrap-admin` creates the initial local administrator and writes its one-time password to an owner-only file. Change the password at first login, configure Keycloak through the authenticated API, and explicitly grant system-admin access to a verified OIDC identity. After handoff, local password login is disabled except during out-of-band recovery (15-minute default, one-hour maximum). See [ADR-0008](docs/decisions/0008-human-authentication.md) and the [developer guide](docs/api/developer-guide.md).
 

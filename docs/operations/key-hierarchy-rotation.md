@@ -8,13 +8,13 @@ This is a maintenance operation. Run it only against a disposable environment un
 2. Stop the API and worker while leaving PostgreSQL and Redis running:
 
    ```sh
-   docker compose stop api worker
+   docker compose -f ../rivergate-deployment/compose.yaml stop api worker
    ```
 
 3. Create and activate a new immutable version, then back up and verify that version through the protected recovery process:
 
    ```sh
-   go run ./cmd/root-keygen --key-dir .dev/secrets/root-keys --version 2 --activate
+   go run ./cmd/root-keygen --key-dir ../rivergate-deployment/.dev/secrets/root-keys --version 2 --activate
    ```
 
 4. Create the audited root rewrap job. For local Compose development:
@@ -28,7 +28,7 @@ This is a maintenance operation. Run it only against a disposable environment un
 5. Start API and worker with a keyring containing both old and new versions:
 
    ```sh
-   docker compose up -d api worker
+   docker compose -f ../rivergate-deployment/compose.yaml up -d api worker
    ```
 
    Startup validates the active root reference against PostgreSQL. The worker rewraps organization KEKs and the OIDC config data key in bounded audited batches.
@@ -36,7 +36,7 @@ This is a maintenance operation. Run it only against a disposable environment un
 6. Inspect progress:
 
    ```sh
-   go run ./cmd/root-key-rotate --key-dir .dev/secrets/root-keys --job "$JOB_ID"
+   go run ./cmd/root-key-rotate --key-dir ../rivergate-deployment/.dev/secrets/root-keys --job "$JOB_ID"
    ```
 
 7. Verify OIDC login, secret reads, organization-key metadata, and audit integrity. Keep both root versions in protected recovery storage for all supported backup and restore points. Rivergate does not delete old root versions.

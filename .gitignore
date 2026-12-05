@@ -1,6 +1,4 @@
-# Local development data and generated credentials
-.dev/
-.env
+# Local Go build cache
 .cache/
 
 # Go

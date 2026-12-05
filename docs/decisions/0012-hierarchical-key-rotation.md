@@ -1,6 +1,6 @@
 # ADR-0012: Root and organization key rotation
 
-**Status:** Accepted for internal key lifecycle operations. Root rotation is operator-CLI initiated; organization KEK rotation is available to authorized organization key managers. Automatic secret value rotation is not defined by this decision.
+**Status:** Accepted for internal key lifecycle operations. Administrators initiate root rotation with the `root-key-rotate` command; organization KEK rotation is available to authorized organization key managers. Automatic secret value rotation is not defined by this decision.
 
 ## Context
 

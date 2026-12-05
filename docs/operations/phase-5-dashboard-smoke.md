@@ -11,7 +11,7 @@ make test
 make test-integration
 make lint
 make build
-docker compose config --quiet
+make -C ../rivergate-deployment config
 ```
 
 These checks do not replace the browser workflows below. Phase 2 still requires its independent security review and disposable bootstrap/OIDC sign-off.
@@ -19,12 +19,12 @@ These checks do not replace the browser workflows below. Phase 2 still requires 
 ## Start the dashboard
 
 ```sh
-make up
+make -C ../rivergate-deployment up
 ```
 
 Open `http://127.0.0.1:5173`. The dashboard calls the local API through the Vite proxy. For OIDC, keep the browser hostname, configured callback hostname, and `VITE_API_ORIGIN` consistent; the default local API origin is `http://127.0.0.1:8080`.
 
-If this is a fresh disposable database, create the initial administrator with `make bootstrap-admin` and read the one-time credentials from `.dev/secrets/bootstrap-admin-credentials` using a protected terminal. Existing bootstrap identities should be reused; do not reset or replace credentials to repeat this smoke.
+If this is a fresh disposable database, create the initial administrator with `make bootstrap-admin` and read the one-time credentials from `../rivergate-deployment/.dev/secrets/bootstrap-admin-credentials` using a protected terminal. Existing bootstrap identities should be reused; do not reset or replace credentials to repeat this smoke.
 
 ## Browser workflow checklist
 
@@ -43,7 +43,7 @@ If this is a fresh disposable database, create the initial administrator with `m
 
 OIDC requires a disposable Keycloak realm and the bootstrap-to-OIDC procedure in [Local Keycloak provider](local-oidc.md). In the dashboard, configure the provider using its exact callback URL, sign in with a disposable Keycloak identity, grant a verified system-admin identity, and verify OIDC sign-out/sign-in. The saved client secret must never be displayed again. Test disabling and re-enabling only a second disposable identity; do not disable the last active OIDC system administrator.
 
-Recovery stays out of the dashboard. Exercise its 15-minute default/one-hour maximum only with the operator CLI and disposable data as documented in [Local Keycloak provider](local-oidc.md).
+Recovery stays out of the dashboard. Exercise its 15-minute default/one-hour maximum only with the `recovery-admin` CLI and disposable data as documented in [Local Keycloak provider](local-oidc.md).
 
 ## Phase 5 completion record
 

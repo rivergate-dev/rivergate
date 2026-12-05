@@ -1,6 +1,6 @@
 # Rivergate API, Go SDK and CLI
 
-Phase 4 provides the versioned REST API contract, a bearer-token flow for developer tools, the `sdk/go/rivergate` Go package, and the `rivergate` command line client.
+Phase 4 provides the versioned REST API contract, a bearer-token flow for developer tools, the `rivergate-sdk-go` Go module, and the `rivergate` command line client.
 
 ## Contract and API behavior
 
@@ -12,7 +12,7 @@ Use HTTPS for deployed instances. The Go SDK rejects plain HTTP except on loopba
 
 ## Browser sign-in and API tokens
 
-The human sign-in flow begins with `make bootstrap-admin`, which writes a generated initial password to an exclusive owner-only file and stores only an Argon2id verifier. The first login is restricted to password change. The local administrator then configures Keycloak through `PUT /auth/oidc/provider`; Rivergate encrypts the client secret using a DEK wrapped by the configured root key. Normal users sign in through OIDC. Rivergate maps exact `(issuer, subject)` identities to Rivergate organizations and roles; email never links identities. After an OIDC identity receives system-admin access, local password login is disabled except during explicit operator CLI recovery. Recovery defaults to 15 minutes and is capped at one hour. Browser mutations require the `rivergate_csrf` cookie value in the `X-CSRF-Token` header. The [local Keycloak guide](../operations/local-oidc.md) describes the disposable smoke. Manual verification and independent security review are still pending.
+The human sign-in flow begins with `make bootstrap-admin`, which writes a generated initial password to an exclusive owner-only file and stores only an Argon2id verifier. The first login is restricted to password change. The local administrator then configures Keycloak through `PUT /auth/oidc/provider`; Rivergate encrypts the client secret using a DEK wrapped by the configured root key. Normal users sign in through OIDC. Rivergate maps exact `(issuer, subject)` identities to Rivergate organizations and roles; email never links identities. After an OIDC identity receives system-admin access, local password login is disabled except during explicit `recovery-admin` CLI recovery. Recovery defaults to 15 minutes and is capped at one hour. Browser mutations require the `rivergate_csrf` cookie value in the `X-CSRF-Token` header. The [local Keycloak guide](../operations/local-oidc.md) describes the disposable smoke. Manual verification and independent security review are still pending.
 
 System administrators can list identities, explicitly grant the system-admin role to an OIDC principal, and set an OIDC identity to `disabled` or `active`. Disabling an identity revokes its Rivergate sessions and API tokens in the same transaction as the audited status change. Rivergate refuses to disable the last active OIDC system administrator. Identity provider account changes do not flow back to Rivergate automatically; use the status API when immediate Rivergate revocation is required.
 
@@ -52,12 +52,12 @@ These are user tokens, not independent machine identities. A future machine iden
 
 ## Go SDK
 
-The module is part of the Rivergate Go module and adds no new dependency:
+The SDK is the standalone `github.com/rivergate-dev/rivergate-sdk-go` Go module:
 
 ```go
 import (
 	"context"
-	rivergate "github.com/rivergate-dev/rivergate/sdk/go/rivergate"
+	rivergate "github.com/rivergate-dev/rivergate-sdk-go"
 )
 
 client, err := rivergate.NewClient("https://rivergate.example.com", token)
@@ -82,17 +82,17 @@ The public `Client.Do` method supports every documented route. Typed helpers cov
 
 ## CLI
 
-Build the Go CLI with `make build`; the binary is `bin/rivergate`. Token input must be piped so the CLI does not echo it:
+Build the Go CLI from its sibling repository with `make -C ../rivergate-cli build`; the binary is `../rivergate-cli/bin/rivergate`. Token input must be piped so the CLI does not echo it:
 
 ```sh
-pbpaste | ./bin/rivergate auth login --url http://127.0.0.1:8080
-./bin/rivergate auth status
-./bin/rivergate org list
-./bin/rivergate project list ORG_ID
-./bin/rivergate environment list ORG_ID PROJECT_ID
-./bin/rivergate secret list ORG_ID PROJECT_ID ENVIRONMENT_ID
-./bin/rivergate secret get ORG_ID PROJECT_ID ENVIRONMENT_ID SECRET_ID
-./bin/rivergate auth logout
+pbpaste | ../rivergate-cli/bin/rivergate auth login --url http://127.0.0.1:8080
+../rivergate-cli/bin/rivergate auth status
+../rivergate-cli/bin/rivergate org list
+../rivergate-cli/bin/rivergate project list ORG_ID
+../rivergate-cli/bin/rivergate environment list ORG_ID PROJECT_ID
+../rivergate-cli/bin/rivergate secret list ORG_ID PROJECT_ID ENVIRONMENT_ID
+../rivergate-cli/bin/rivergate secret get ORG_ID PROJECT_ID ENVIRONMENT_ID SECRET_ID
+../rivergate-cli/bin/rivergate auth logout
 ```
 
 On Linux, pipe from the local clipboard utility you use, or provide `RIVERGATE_TOKEN` through a protected process environment. The CLI saves a token in the OS user config directory under `rivergate/config.json`, with owner-only directory and file permissions on supported filesystems. The file contains a bearer credential in plaintext; protect local backups and do not sync it to shared storage. `RIVERGATE_URL` and `RIVERGATE_TOKEN` override saved values.
@@ -100,7 +100,7 @@ On Linux, pipe from the local clipboard utility you use, or provide `RIVERGATE_T
 Use standard input for mutating request bodies to keep secret values out of shell arguments (maximum request body 6 MiB). Body files contain plaintext; create them with owner-only permissions and remove them after use.
 
 ```sh
-cat secret-request.json | ./bin/rivergate request --body-file - POST \
+cat secret-request.json | ../rivergate-cli/bin/rivergate request --body-file - POST \
   /api/v1/organizations/ORG_ID/projects/PROJECT_ID/environments/ENV_ID/secrets
 ```
 

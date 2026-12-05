@@ -24,7 +24,7 @@ func main() {
 }
 
 func run() error {
-	keyDir := flag.String("key-dir", ".dev/secrets/root-keys", "protected root key directory")
+	keyDir := flag.String("key-dir", "../rivergate-deployment/.dev/secrets/root-keys", "protected root key directory")
 	operator := flag.String("operator", "", "operator identity to record in the audit event")
 	jobID := flag.String("job", "", "read status for a root rotation job instead of starting one")
 	flag.Parse()

@@ -9,14 +9,14 @@ make test
 make test-integration
 make lint
 make build
-docker compose config --quiet
+make -C ../rivergate-deployment config
 ```
 
 `make test-integration` applies migration `000010_project_key_rotation.sql` and runs an integration test that rewraps a historical DEK and verifies the secret still decrypts. The test suite has not been run by the implementation agent.
 
 ## Dashboard smoke
 
-1. Start the local stack with `make up` and sign in as an organization owner with key-management permission.
+1. Start the local stack with `make -C ../rivergate-deployment up` and sign in as an organization owner with key-management permission.
 2. Create disposable secrets with multiple immutable versions in a project. Do not use real credentials.
 3. Open **Keys and audit**, select the project, and start **Rotate project key**. Confirm that a verified database backup and root-key recovery copy are available.
 4. Confirm the new project key appears as active and the previous version is retained. The progress view must contain only IDs, key versions and counters.

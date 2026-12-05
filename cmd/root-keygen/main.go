@@ -9,7 +9,7 @@ import (
 )
 
 func main() {
-	directory := flag.String("key-dir", ".dev/secrets/root-keys", "protected root key directory")
+	directory := flag.String("key-dir", "../rivergate-deployment/.dev/secrets/root-keys", "protected root key directory")
 	version := flag.Uint("version", 1, "new immutable root key version")
 	activate := flag.Bool("activate", true, "make the new version active after creation")
 	flag.Parse()

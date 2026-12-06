@@ -17,4 +17,4 @@ The REST API needs a credential usable by the Go CLI and SDK. Browser sessions a
 
 ## Consequences
 
-This supplies a CLI/SDK flow for human users. Removing a user's membership, policy or identity access applies to their API tokens on the next request. Personal tokens still represent that user's full effective access. Independent Kubernetes workload identities are specified separately in ADR-0007 and use distinct machine principals with scoped policies. Token-level scopes, OAuth client credentials, distributed rate limiting and a dashboard token management screen remain follow-up work.
+This supplies a CLI/SDK flow for human users. Removing a user's membership, policy or identity access applies to their API tokens on the next request. Personal tokens still represent that user's full effective access. Workloads must use distinct machine principals with scoped policies and short-lived exchange tokens as described in ADR-0007 and ADR-0014; do not use a human personal token as a production workload identity. Token-level scopes, OAuth client credentials, distributed rate limiting and a dashboard token management screen remain follow-up work.

@@ -4,7 +4,7 @@
 
 ## Product shape
 
-Rivergate is a modular Go monolith with a stateless HTTP API and a worker process. Both use the same internal packages and PostgreSQL schema. The React/TypeScript dashboard uses the public API for browser authentication, organization and resource workflows, secret/version operations, access management, key metadata, audit events and live health. The Go CLI and SDK are independent clients of the public versioned API. The worker runs signed audit checkpoints, project and hierarchy key rotation batches, static-secret replacement request scheduling, and dynamic credential expiry/revocation polls. The Kubernetes Operator is a separately deployed API client for authorized workload secret delivery.
+Rivergate is a modular Go monolith with a stateless HTTP API and a worker process. Both use the same internal packages and PostgreSQL schema. The React/TypeScript dashboard uses the public API for browser authentication, organization and resource workflows, secret/version operations, access management, key metadata, audit events and live health. The Go CLI and SDK are independent clients of the public versioned API. The worker runs signed audit checkpoints, project and hierarchy key rotation batches, static-secret replacement request scheduling, and dynamic credential expiry/revocation polls. The Kubernetes Operator is the first workload delivery adapter. ADR-0014 defines the ANUBIS workload identity capability planned for SDK, local-agent, Kubernetes, and cloud-hosted applications; cloud and agent adapters are not implemented.
 
 PostgreSQL is the durable source of truth for tenant and identity metadata, encrypted secret versions, wrapped data keys, rotation job/schedule state, dynamic provider/lease state, and audit events. Redis currently supports dependency health and short-lived OIDC flow state; it does not deliver background jobs. Rotation and lease-expiry workers poll PostgreSQL directly; a general outbox and Redis Streams dispatcher remain later capabilities. Root key material is held by the configured key provider, never in PostgreSQL or Redis; provider connection configuration is encrypted with a DEK wrapped by the organization's KEK.
 
@@ -24,7 +24,22 @@ flowchart LR
   CRYPTO --> LOCAL[Local key provider]
 ```
 
-The Kubernetes Operator is a separately deployed API client. General Redis Streams delivery remains out of scope. THOTH provides OpenTelemetry HTTP, PostgreSQL, Redis and worker rotation instrumentation, Prometheus scraping, optional OTLP logs/metrics/traces and a native health/alert view. Historical storage, notifications and Operator reconciliation telemetry remain future work.
+The Kubernetes Operator is a separately deployed API client. General Redis Streams delivery remains out of scope. OSIRIS provides OpenTelemetry HTTP, PostgreSQL, Redis and worker rotation instrumentation, Prometheus scraping, optional OTLP logs/metrics/traces and a native health/alert view. HORUS service telemetry will join OSIRIS as HORUS is implemented. Historical storage, notifications and Operator reconciliation telemetry remain future work. Backup automation, restore workflows and key recovery are planned under OSIRIS; see [disaster recovery architecture](disaster-recovery.md).
+
+### ANUBIS workload identity direction
+
+The product direction is **ANUBIS → Workload Identity → Secret Delivery**. Applications authenticate with the runtime identity assigned by their host platform. A verified provider identity maps to a Rivergate machine principal; scoped Rivergate policies decide which values it can read. The intended delivery methods are direct SDK retrieval, a local agent, and the Kubernetes Operator. GitHub may authenticate a deployment workflow separately, but applications do not depend on GitHub at runtime.
+
+| Integration | Runtime identity | Delivery purpose |
+|---|---|---|
+| AWS | EC2 instance profile, ECS task role, EKS Pod Identity or IRSA | SDK/agent secret access from AWS-hosted workloads |
+| GCP | Compute Engine, GKE Workload Identity, Cloud Run identity | SDK/agent secret access from GCP-hosted workloads |
+| Azure | Managed identity | SDK/agent secret access from Azure-hosted workloads |
+| Kubernetes | ServiceAccount identity | Existing Operator-based synchronization; later SDK/agent access |
+| Docker | Identity inherited from the host runtime | SDK/agent delivery to containerized apps; standalone Docker requires an explicit identity source |
+| GitHub | Repository/ref/environment/workflow OIDC claims | Optional deployment identity only; not an application's runtime identity |
+
+Only the Kubernetes Operator path is implemented today. The provider-neutral trust model, AWS adapter, SDK runtime credential sources, and local agent remain planned; see [ADR-0014](../decisions/0014-workload-identity-and-delivery.md).
 
 The current Rivergate-managed local provider uses an explicitly provisioned root-key file outside PostgreSQL, Redis and the process image. External KMS/HSM adapters are future providers and will add a separate trust boundary. Root key material is never persisted in either database. The hierarchy and approved local custody model are documented in [ADR-0003](../decisions/0003-key-custody-and-bootstrap.md), [ADR-0005](../decisions/0005-tenant-isolation.md), and [key lifecycle procedures](key-lifecycle.md).
 
@@ -32,18 +47,20 @@ The current Rivergate-managed local provider uses an explicitly provisioned root
 
 One deployment hosts multiple organizations. An organization is the tenant and cryptographic boundary; projects represent its products/applications; environments belong to projects; secrets and immutable versions belong to environments. An OIDC `(issuer, subject)` identifies a human, while Rivergate owns organization membership and authorization. Keycloak realms do not map automatically to Rivergate organizations: one realm can serve several tenants. Backend membership and policy checks enforce every tenant boundary.
 
-Internal key management protects Rivergate-stored secret data. Customer-facing KMS APIs are a separate ANUBIS capability and are not available until separately designed and approved. Secret rotation and cryptographic key rotation are distinct ANUBIS workflows. Neither is a separate module.
+Internal key management protects Rivergate-stored secret data. Customer-facing KMS APIs are approved ANUBIS scope; their interface and security design plus implementation remain pending. Secret rotation and cryptographic key rotation are distinct ANUBIS workflows. Neither is a separate module.
 
 ## Component boundaries
 
 | Component | Owns | Must not own |
 |---|---|---|
-| `identity` | local first-run administrator/password-change flow, administrator-managed OIDC, sessions, principal-bound API tokens, identity-to-tenant/role mapping | secret decryption; independent machine identities are deferred |
+| `identity` | local first-run administrator/password-change flow, administrator-managed OIDC, sessions, principal-bound API tokens, workload-provider trust, machine-principal mapping and short-lived exchange | secret decryption; cloud workload adapters beyond Kubernetes are planned in ADR-0014 |
 | `authorization` | policy evaluation and resource/action decisions | UI-only enforcement |
 | `secrets` | organization, project, environment, policy, secret metadata, immutable versions, retrieval, rollback, and scheduled replacement requests | root key material; external credential mutation without an approved provider |
 | `cryptography` | AEAD, envelope format, AAD encoding, crypto metadata validation | HTTP, SQL or tenant policy |
 | `keymanagement` | key metadata and hierarchy service; resumable project/org/root rewrap | secret API transport; key retirement |
 | `dynamiccredentials` | PostgreSQL credential provider contract, encrypted provider configuration, durable lease lifecycle and expiry/revoke worker | general KMS API, additional providers, raw credentials at rest |
+| `horus` (planned) | CA hierarchy, certificate policy/lifecycle, issuer inventory and signing-provider adapters | raw signing-key export; issuance before custody/revocation/recovery design |
+| `osiris` | Platform metrics, logs, traces, health and alert views; planned backup orchestration, recovery catalog, restore verification and key recovery | customer application monitoring, ANUBIS access-audit ownership, unsafe key export or declaring backups recoverable without restore verification |
 | `keyprovider` | local root-key custody and wrap/unwrap adapter | plaintext root-key persistence in PostgreSQL or Redis |
 | `audit` | durable security events and integrity proofs | operational logs as audit source |
 | `platform` | config, PostgreSQL/Redis clients, migrations, HTTP middleware and health | domain policy decisions |
@@ -129,13 +146,16 @@ Keep the backend as one Go module and create packages only when the correspondin
 | 3 Core secrets | **Complete:** organization/project/environment lifecycle, secrets, versions, retrieval, rollback, metadata and inherited scoped access policies | user-reported unit/integration tests, lint, build and Compose validation passed |
 | 4 ANUBIS API, CLI and SDK | **Implementation present:** OpenAPI, CLI, Go SDK, personal token lifecycle, bootstrap/OIDC/recovery endpoints and developer docs | manual API, authentication, token lifecycle, SDK, CLI and build verification pending |
 | 5 ANUBIS management dashboard | **Implementation present:** bootstrap/OIDC, workspace and tenant hierarchy, secrets and versions, key/authorization views, essential audit logs | developer-reported automated checks passed; browser workflow and permission/accessibility review remain |
-| 6 ANUBIS KMS, rotation and dynamic secrets | **In progress:** project-key DEK rewrap and first PostgreSQL dynamic credential lifecycle implementation. Customer-facing KMS requires separate approval. | run checks for new code; disposable target tests for issue/renew/revoke/expiry, worker restart, audit failure and log redaction; manual project-key recovery evidence; separate approval for customer-facing KMS |
+| 6 ANUBIS KMS, rotation and dynamic secrets | **In progress:** project-key DEK rewrap and first PostgreSQL dynamic credential lifecycle implementation. Customer-facing KMS API is approved scope but remains undesigned and unimplemented. | run checks for new code; disposable target tests for issue/renew/revoke/expiry, worker restart, audit failure and log redaction; manual project-key recovery evidence; reviewed customer-facing KMS API/security contract |
 | 7 Kubernetes Operator | Kubebuilder, CRDs, secure auth, authorized synchronization, reconciliation/status and Helm | unit/integration, envtest/Kind, upgrade and failure/recovery tests |
-| 8 THOTH observability | OpenTelemetry, metrics/logs/traces, health, alerts and scoped integrations | real signals without sensitive/high-cardinality labels; separate from audit |
+| 8 OSIRIS observability | OpenTelemetry, metrics/logs/traces, health, alerts and scoped integrations | real signals without sensitive/high-cardinality labels; separate from audit |
+| 9 ANUBIS workload identity | Provider-neutral machine identity and secret delivery through SDK, local agent and Kubernetes Operator; AWS first, then GCP and Azure | provider-specific proof validation, machine mapping, scoped authorization, SDK refresh and local delivery contracts |
+| 10 HORUS PKI | Root/intermediate CA, certificate lifecycle, ACME client and Kubernetes automation | signing-key custody, issuance profiles, revocation publication, ACME egress and recovery |
+| 11 OSIRIS backup and disaster recovery | Backup orchestration, recovery catalog, restoration and key recovery | isolated restore verification, key custody, retention, authorization, RPO/RTO and recovery runbooks |
 | Final hardening and release | Compose/external dependencies, Helm, HA/scaling, performance/security review, upgrade/rollback, backup/restore and release automation | tested operational and recovery procedures plus release evidence |
 
 ## Open decisions
 
-See [decision register](../decisions/README.md) and the [product roadmap](../product-roadmap.md). The product owner selected local root-key custody initially, organization-level KEKs, project-level encryption keys, unique DEKs per secret version, hash-chained audit records with separately signed checkpoints, and local-password bootstrap followed by standards-based OIDC sign-in. Local password login is disabled after verified OIDC-admin handoff and is available only through explicit recovery activation (15-minute default, one-hour maximum). ADR-0006 requires fail-closed secret reads and defers any audit bypass to a separately reviewed and authorized design. ADR-0009 defines principal-bound, short-lived personal API tokens; independent machine identities remain future work. Audit retention, external checkpoint export, production database role separation and customer RPO/RTO remain open. Phase 2 sign-off and Phase 4 manual verification remain pending. Phase 3 is already implemented and reported verified; do not repeat it.
+See [decision register](../decisions/README.md) and the [product roadmap](../product-roadmap.md). The product owner selected local root-key custody initially, organization-level KEKs, project-level encryption keys, unique DEKs per secret version, hash-chained audit records with separately signed checkpoints, and local-password bootstrap followed by standards-based OIDC sign-in. Local password login is disabled after verified OIDC-admin handoff and is available only through explicit recovery activation (15-minute default, one-hour maximum). ADR-0006 requires fail-closed secret reads and defers any audit bypass to a separately reviewed and authorized design. ADR-0009 defines principal-bound personal API tokens for people; ADR-0014 defines workload identities and delivery for applications. Audit retention, external checkpoint export, production database role separation and customer RPO/RTO remain open. Phase 2 sign-off and Phase 4 manual verification remain pending. Phase 3 is already implemented and reported verified; do not repeat it.
 
 The Phase 2 scope, explicit limits and exit evidence are summarized in the [security foundation closeout](phase-2-security-foundation.md). The Phase 3 routes and access policy model are described in the [secrets API contract](secrets-api.md); the Phase 4 [API, SDK and CLI guide](../api/developer-guide.md) documents developer access.

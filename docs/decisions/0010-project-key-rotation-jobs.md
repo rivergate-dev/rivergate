@@ -24,5 +24,5 @@ This is a database-bound job, so PostgreSQL is both the durable queue and source
 - New secret versions use the new active project key as soon as the start transaction commits, while old history remains decryptable during rewrap.
 - A batch is atomic with its audit record. Worker restart resumes from the last committed cursor. The worker does not retire old key versions.
 - This increment rotates project keys only. Organization KEK rotation, root-key rotation, DEK compromise response/re-encryption, automated secret credential rotation, dynamic credentials, leases, schedules, provider adapters and customer-facing KMS APIs are not implemented by this decision.
-- Customer-facing KMS APIs require a separate product/security design and explicit authorization. This ADR does not approve them.
+- Customer-facing KMS APIs are approved ANUBIS scope, but are not defined or approved for implementation by this key-rotation ADR. They need a separate product/API security contract.
 - Production use still requires integration verification, failure/recovery exercises, independent security review, and an explicit retention policy for retained keys and backups.

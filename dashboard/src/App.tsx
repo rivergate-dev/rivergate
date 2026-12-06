@@ -11,7 +11,7 @@ import { AppShell, type NavItem, type Readiness } from "./components/AppShell";
 import { Alert, Button, Card, CardHeader, EmptyState, PageHeader, Stat, StatusPill } from "./components/ui";
 import { APIError, formValues, getSession, orgPath, request, type AuditEntry, type KeyMetadata, type Organization, type Project, type Session } from "./lib/api";
 
-type View = "overview" | "secrets" | "access" | "security" | "platform" | "thoth";
+type View = "overview" | "secrets" | "access" | "security" | "platform" | "osiris";
 
 function FullPageMessage({ title, detail, onRetry }: { title: string; detail: string; onRetry?: () => void }) {
   return <main className="grid min-h-screen place-items-center bg-bg px-5 text-text"><Card className="max-w-lg p-7"><h1 className="text-lg font-semibold">{title}</h1><p className="mt-2 text-sm leading-6 text-muted">{detail}</p>{onRetry && <Button className="mt-5" onClick={onRetry}>Retry</Button>}</Card></main>;
@@ -73,7 +73,7 @@ function Dashboard({ session, onSignedOut }: { session: Session; onSignedOut: ()
     { id: "security", label: "Keys and audit", group: "Product", icon: ShieldCheck },
     ...(session.system_admin ? [
       { id: "platform" as const, label: "Platform administration", group: "Administration", icon: Building2 },
-      { id: "thoth" as const, label: "THOTH · Observability", group: "Administration", icon: Activity },
+      { id: "osiris" as const, label: "OSIRIS · Observability", group: "Administration", icon: Activity },
     ] : []),
   ];
   const readiness: Readiness = health.isSuccess ? "ready" : health.isPending ? "checking" : "unavailable";
@@ -99,7 +99,7 @@ function Dashboard({ session, onSignedOut }: { session: Session; onSignedOut: ()
         {view === "access" && <AccessPage key={organization?.id ?? "none"} organization={organization} />}
         {view === "security" && <SecurityPage key={organization?.id ?? "none"} organization={organization} />}
         {view === "platform" && (session.system_admin ? <PlatformAdminPage /> : <EmptyPanel title="Platform administrator access required" detail="This area is available only to explicitly granted system administrators." />)}
-        {view === "thoth" && (session.system_admin ? <ObservabilityPage /> : <EmptyPanel title="Platform administrator access required" detail="Operational telemetry is available only to explicitly granted system administrators." />)}
+        {view === "osiris" && (session.system_admin ? <ObservabilityPage /> : <EmptyPanel title="Platform administrator access required" detail="Operational telemetry is available only to explicitly granted system administrators." />)}
       </div>
     </AppShell>
   );

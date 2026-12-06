@@ -44,7 +44,7 @@ paths:
       operationId: getSystemObservabilityOverview
       security:
         - BrowserSession: []
-      summary: Read live THOTH health and API process measurements
+      summary: Read live OSIRIS health and API process measurements
       description: Restricted to Rivergate system administrators. Values are current/process-lifetime only and contain no secret or tenant identifiers.
       responses:
         '200':

@@ -10,7 +10,7 @@ function AuthFrame({ children, title }: { children: ReactNode; title: string }) 
       <section className="w-full max-w-md rounded-3xl border border-line-strong bg-surface p-7 shadow-2xl sm:p-9">
         <div className="mb-8">
           <Logo className="h-14 w-auto" height={59} width={140} />
-          <p className="mt-2 text-[11px] tracking-wide text-dim">Secrets control plane · ANUBIS · THOTH</p>
+          <p className="mt-2 text-[11px] tracking-wide text-dim">Secrets control plane · ANUBIS · OSIRIS</p>
         </div>
         <h1 className="text-xl font-semibold text-text">{title}</h1>
         {children}

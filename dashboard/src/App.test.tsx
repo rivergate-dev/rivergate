@@ -53,7 +53,7 @@ describe("dashboard authentication", () => {
   });
 });
 
-describe("THOTH observability", () => {
+describe("OSIRIS observability", () => {
   it("loads live telemetry only from the system administrator view", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const path = String(input);
@@ -71,7 +71,7 @@ describe("THOTH observability", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={queryClient}><BrowserRouter><App /></BrowserRouter></QueryClientProvider>);
 
-    fireEvent.click(await screen.findByRole("button", { name: /thoth.*observability/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /osiris.*observability/i }));
     expect(await screen.findByRole("heading", { name: "Live service health" })).toBeInTheDocument();
     expect(await screen.findByText("12")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith("/api/v1/system/observability", expect.any(Object));

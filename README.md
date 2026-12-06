@@ -1,16 +1,16 @@
 # Rivergate
 
-[Rivergate](https://rivergate.dev) is an open-source secrets management platform. ANUBIS is its secrets and cryptographic key management capability; THOTH is its observability capability. See the [product roadmap](docs/product-roadmap.md) for current scope, phase status and future-only modules.
+[Rivergate](https://rivergate.dev) is an open-source secrets management platform. ANUBIS manages secrets and keys, HORUS manages PKI and certificates, and OSIRIS provides platform observability and recovery. See the [product roadmap](docs/product-roadmap.md) for current scope and phase status.
 
 ## Repository layout
 
 - `cmd/server`, `cmd/worker`, `cmd/migrate`, `cmd/root-keygen`, `cmd/audit-keygen`, `cmd/bootstrap-admin`, `cmd/recovery-admin`: Go services and key/identity provisioning commands.
 - `api/openapi.yaml`: canonical OpenAPI contract served by the API.
-- `internal/`: configuration, platform adapters, identity, authorization, cryptography, key management, secret APIs and the THOTH observability foundation.
+- `internal/`: configuration, platform adapters, identity, authorization, cryptography, key management, secret APIs, OSIRIS observability and planned OSIRIS recovery workflows.
 - `internal/platform/migrations/sql`: ordered, embedded PostgreSQL migrations.
 - `dashboard/`: Rivergate's authenticated product dashboard (React, TypeScript and Vite). It is part of this application repo and is not the public rivergate.dev website.
 - `docs/architecture`, `docs/decisions`: system design and accepted ADRs.
-- `docs/product-roadmap.md`: ANUBIS/THOTH scope, phase status and roadmap boundaries.
+- `docs/product-roadmap.md`: ANUBIS, HORUS and OSIRIS scope, phase status and roadmap boundaries.
 - `docs/operations`: application, security, and feature-specific operational guidance.
 
 The project modules are split into sibling repositories: [`rivergate-cli`](../rivergate-cli), [`rivergate-sdk-go`](../rivergate-sdk-go), [`rivergate-operator`](../rivergate-operator), [`rivergate-helm`](../rivergate-helm), and [`rivergate-deployment`](../rivergate-deployment). [`rivergate-website`](../rivergate-website) is reserved for the public rivergate.dev site. The CLI and Operator use the sibling SDK checkout through local module replacements.
@@ -47,7 +47,7 @@ The dashboard provides local bootstrap sign-in and forced password change, confi
 
 ## Phase 6 status: in progress
 
-Project-key rotation activates a new project key and rewraps historical DEKs through resumable PostgreSQL batches. The first PostgreSQL dynamic credential provider supports organization-KEK-wrapped target configuration, exact operator-approved `host:port` targets, one-hour default/24-hour maximum leases, renewal/revocation, worker expiry, retries, idempotency and audit-gated one-time password responses. Root and organization key rotation and static-secret replacement schedules are implemented; disposable root rotation, full schedule workflow, target/recovery, and worker-restart exercises remain pending. The dedicated scheduler integration test for due-request creation, duplicate suppression, and audit-chain integrity passed in an isolated PostgreSQL run on 2026-12-05. Static schedules create durable requests but do not change external credentials. See [ADR-0010](docs/decisions/0010-project-key-rotation-jobs.md), [ADR-0011](docs/decisions/0011-postgresql-dynamic-credential-leases.md), [ADR-0012](docs/decisions/0012-hierarchical-key-rotation.md), [ADR-0013](docs/decisions/0013-static-secret-rotation-schedules.md), the [PostgreSQL provider guide](docs/operations/postgres-dynamic-credential-provider.md), and the [key rotation guide](docs/operations/key-hierarchy-rotation.md). DEK compromise re-encryption remains future work. Customer-facing KMS APIs still require a separate design and explicit authorization.
+Project-key rotation activates a new project key and rewraps historical DEKs through resumable PostgreSQL batches. The first PostgreSQL dynamic credential provider supports organization-KEK-wrapped target configuration, exact operator-approved `host:port` targets, one-hour default/24-hour maximum leases, renewal/revocation, worker expiry, retries, idempotency and audit-gated one-time password responses. Root and organization key rotation and static-secret replacement schedules are implemented; disposable root rotation, full schedule workflow, target/recovery, and worker-restart exercises remain pending. The dedicated scheduler integration test for due-request creation, duplicate suppression, and audit-chain integrity passed in an isolated PostgreSQL run on 2026-12-05. Static schedules create durable requests but do not change external credentials. See [ADR-0010](docs/decisions/0010-project-key-rotation-jobs.md), [ADR-0011](docs/decisions/0011-postgresql-dynamic-credential-leases.md), [ADR-0012](docs/decisions/0012-hierarchical-key-rotation.md), [ADR-0013](docs/decisions/0013-static-secret-rotation-schedules.md), the [PostgreSQL provider guide](docs/operations/postgres-dynamic-credential-provider.md), and the [key rotation guide](docs/operations/key-hierarchy-rotation.md). DEK compromise re-encryption remains future work. Customer-facing KMS APIs are approved ANUBIS scope but their API/security design is still pending.
 
 ## Phase 7 status: implementation present; live workload smoke pending
 
@@ -55,7 +55,7 @@ The Operator is maintained in the sibling `rivergate-operator` repo and its char
 
 ## Phase 8 status: automated checks reported passing; local smoke pending
 
-THOTH includes live API/worker metrics, OTLP export, dependency and pool health, worker telemetry, and a system-admin observability view. The developer reported `make test`, `make test-integration`, `make lint`, `make build`, and `docker compose config --quiet` passing on 2026-12-04. The local Compose metrics/dashboard smoke remains pending; see the [THOTH verification guide](../rivergate-deployment/docs/operations/phase-8-observability.md).
+OSIRIS includes live API/worker metrics, OTLP export, dependency and pool health, worker telemetry, and a system-admin observability view. Backup automation and guided restoration/key recovery are planned, not implemented. The developer reported `make test`, `make test-integration`, `make lint`, `make build`, and `docker compose config --quiet` passing on 2026-12-04. The local Compose metrics/dashboard smoke remains pending; see the [OSIRIS verification guide](../rivergate-deployment/docs/operations/phase-8-observability.md).
 
 **Authentication flow:** `make bootstrap-admin` creates the initial local administrator and writes its one-time password to an owner-only file. Change the password at first login, configure Keycloak through the authenticated API, and explicitly grant system-admin access to a verified OIDC identity. After handoff, local password login is disabled except during out-of-band recovery (15-minute default, one-hour maximum). See [ADR-0008](docs/decisions/0008-human-authentication.md) and the [developer guide](docs/api/developer-guide.md).
 

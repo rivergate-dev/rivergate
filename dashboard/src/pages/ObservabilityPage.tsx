@@ -45,14 +45,14 @@ const componentTone = (status: ComponentStatus["status"]): Tone => (status === "
 
 export function ObservabilityPage() {
   const overview = useQuery({
-    queryKey: ["thoth-overview"],
+    queryKey: ["osiris-overview"],
     queryFn: () => request<TelemetryOverview>("/api/v1/system/observability"),
     refetchInterval: 15_000,
     retry: false,
   });
 
-  if (overview.isPending) return <Card className="text-sm text-muted">Loading live THOTH telemetry…</Card>;
-  if (overview.isError) return <Alert tone="bad" title="THOTH data unavailable">{overview.error instanceof APIError ? overview.error.message : "Rivergate could not read operational telemetry."}</Alert>;
+  if (overview.isPending) return <Card className="text-sm text-muted">Loading live OSIRIS telemetry…</Card>;
+  if (overview.isError) return <Alert tone="bad" title="OSIRIS data unavailable">{overview.error instanceof APIError ? overview.error.message : "Rivergate could not read operational telemetry."}</Alert>;
 
   const { api, pools, rotation, components, worker_telemetry: worker } = overview.data;
   const data = overview.data;
@@ -61,12 +61,12 @@ export function ObservabilityPage() {
   const hasNotConfigured = components.some((component) => component.status === "not_configured");
 
   return (
-    <section className="grid gap-6" aria-labelledby="thoth-title">
+    <section className="grid gap-6" aria-labelledby="osiris-title">
       <PageHeader
-        eyebrow="THOTH · Observability"
-        id="thoth-title"
+        eyebrow="OSIRIS · Observability"
+        id="osiris-title"
         title="Live service health"
-        description="Current API process and dependency signals. Request totals reset when the API process restarts."
+        description="Live Rivergate health and telemetry; process totals reset on restart. Backup, restoration and key recovery are planned OSIRIS capabilities and are not available in this build."
         actions={<p className="tabular text-[11px] text-dim">Updated {new Date(data.sampled_at).toLocaleTimeString()} · refreshes every 15s</p>}
       />
 

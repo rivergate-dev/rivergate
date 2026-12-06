@@ -1,6 +1,8 @@
 # Observability architecture
 
-**Status:** Phase 8 implementation is in place. The developer reported automated tests, integration tests, lint, build and Compose configuration validation passing on 2026-12-04; local operational smoke remains pending. THOTH is the operational telemetry surface inside the Rivergate product. It is not a replacement for the durable security audit store.
+**Status:** Phase 8 implementation is in place. The developer reported automated tests, integration tests, lint, build and Compose configuration validation passing on 2026-12-04; local operational smoke remains pending. OSIRIS is the operational telemetry surface inside the Rivergate product. It is not a replacement for the durable security audit store.
+
+OSIRIS reports operational signals about Rivergate's own API, worker and shipped modules, including ANUBIS. It is not a general-purpose monitoring product for customer applications. Add HORUS service health and bounded module metrics as HORUS is implemented. OSIRIS telemetry remains separate from ANUBIS's durable access audit. Backup, disaster recovery and key recovery are also OSIRIS responsibilities; their architecture and implementation status are documented in [disaster recovery](disaster-recovery.md) and [ADR-0016](../decisions/0016-osiris-observability-and-recovery.md).
 
 ## Signals and integrations
 
@@ -10,7 +12,7 @@ The API and worker provide three export paths:
 - Optional OTLP/HTTP logs, metrics and traces for an OpenTelemetry Collector or compatible receiver. Rivergate accepts the standard shared and per-signal `OTEL_EXPORTER_OTLP_*` endpoints and headers, plus `OTEL_{LOGS,METRICS,TRACES}_EXPORTER` selectors. Remote log bodies and attributes both use allowlists.
 - Structured logs on stdout for container log collectors. Sampled request logs carry trace/span correlation when a span exists. The optional OTLP log path uses a bounded attribute allowlist; raw error values and arbitrary log attributes are excluded from remote export.
 
-Prometheus-compatible scrapers and OTLP/HTTP collectors are the supported external integration interfaces. Scrape and alert-rule examples live in `../../../rivergate-deployment/deployments/observability`. Prometheus evaluates the supplied rules; notification delivery requires separately configured Alertmanager. Backends can consume the scrape or OTLP interfaces; Rivergate does not bundle Grafana, a collector, or a third-party dashboard. The native THOTH page is available to system administrators and reports current health and actual process/database measurements.
+Prometheus-compatible scrapers and OTLP/HTTP collectors are the supported external integration interfaces. Scrape and alert-rule examples live in `../../../rivergate-deployment/deployments/observability`. Prometheus evaluates the supplied rules; notification delivery requires separately configured Alertmanager. Backends can consume the scrape or OTLP interfaces; Rivergate does not bundle Grafana, a collector, or a third-party dashboard. The native OSIRIS page is available to system administrators and reports current health and actual process/database measurements.
 
 The API creates 10% sampled root traces without honoring caller-supplied sampling flags or trace context. PostgreSQL and Redis operations become child spans when they run inside a sampled request. Worker database operations are independently sampled. No request bodies, bind values, Redis keys, secret paths or credentials are added to spans.
 
@@ -28,7 +30,7 @@ Metric labels use bounded enums, status classes, route templates, dependency nam
 
 ## Alerts and health semantics
 
-THOTH currently derives active alerts from real current or process-lifetime state: unavailable dependencies/worker, unconfigured worker health, API 5xx since process start, PostgreSQL pool at 90% capacity, Redis pool wait timeouts, worker job failures since worker start, pending dynamic-credential revocations and dynamic lease failures in the last 24 hours. Prometheus rule examples evaluate API 5xx rate, pool pressure/timeouts, worker failures and pending revocations. These are not durable incident records. Rivergate does not send notifications or retain alert history; configure Alertmanager separately for delivery.
+OSIRIS currently derives active alerts from real current or process-lifetime state: unavailable dependencies/worker, unconfigured worker health, API 5xx since process start, PostgreSQL pool at 90% capacity, Redis pool wait timeouts, worker job failures since worker start, pending dynamic-credential revocations and dynamic lease failures in the last 24 hours. Prometheus rule examples evaluate API 5xx rate, pool pressure/timeouts, worker failures and pending revocations. These are not durable incident records. Rivergate does not send notifications or retain alert history; configure Alertmanager separately for delivery.
 
 - **Liveness:** reports that the process responds.
 - **Readiness:** checks PostgreSQL and Redis availability and updates dependency metrics.
@@ -40,4 +42,4 @@ OTLP setup or delivery failure is logged generically and does not block API requ
 
 ## Deliberate limits
 
-The first complete THOTH increment does not provide historical storage, notification delivery, a public customer metrics API, Operator reconciliation metrics, or credential/secret-specific dimensions. Add those only with real measurements, bounded attributes and a reviewed privacy boundary.
+The first complete OSIRIS increment does not provide historical storage, notification delivery, a public customer metrics API, Operator reconciliation metrics, or credential/secret-specific dimensions. Add those only with real measurements, bounded attributes and a reviewed privacy boundary.

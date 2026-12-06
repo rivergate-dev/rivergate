@@ -1,6 +1,6 @@
 # Database architecture
 
-**Status:** The current schema includes Phase 2–5 tables, project-key rotation jobs in migration `000010`, dynamic provider/lease metadata in `000011`, root/organization key rotation state/jobs in `000012`, per-secret rotation schedules/requests in `000013`, and Kubernetes workload identity trust/mappings/tokens in `000014`. Migration `000008_retire_legacy_bootstrap_token.sql` removes the obsolete one-time OIDC-claim bootstrap table. Migrations `000005_core_secrets.sql` and `000006_secret_access_policies.sql` implement tenant-scoped project, environment, secret, immutable encrypted-version tables, and resource-scoped access policies.
+**Status:** The current schema includes Phase 2–5 tables, project-key rotation jobs in migration `000010`, dynamic provider/lease metadata in `000011`, root/organization key rotation state/jobs in `000012`, per-secret rotation schedules/requests in `000013`, and Kubernetes workload identity trust/mappings/tokens in `000014`. Migration `000008_retire_legacy_bootstrap_token.sql` removes the obsolete one-time OIDC-claim bootstrap table. Migrations `000005_core_secrets.sql` and `000006_secret_access_policies.sql` implement tenant-scoped project, environment, secret, immutable encrypted-version tables, and resource-scoped access policies. Provider-neutral workload trust and cloud identity mappings are planned in ADR-0014.
 
 ## Principles
 
@@ -14,7 +14,7 @@ The list separates schema already present in migrations from future design conce
 
 Migration `000005_core_secrets.sql` implements the Phase 3 `projects`, `environments`, `secrets`, and `secret_versions` tables. Migration `000006_secret_access_policies.sql` enables secret-scope policy bindings and enforces organization-unique environment and secret IDs. Tenant ownership is carried through composite keys/foreign keys; the current version pointer is a deferred composite foreign key so a new secret and its first version can be committed atomically with the audit event.
 
-Migration `000007_api_tokens.sql` implements principal-bound human personal API tokens for Phase 4. Migration `000014_kubernetes_workload_identity.sql` adds machine-kind principals, explicit Kubernetes issuer trust, exact workload identity mappings, and short-lived opaque workload token verifiers for Phase 7. The human API token and workload token records remain separate.
+Migration `000007_api_tokens.sql` implements principal-bound human personal API tokens for Phase 4. Migration `000014_kubernetes_workload_identity.sql` adds machine-kind principals, explicit Kubernetes issuer trust, exact workload identity mappings, and short-lived opaque workload token verifiers for Phase 7. The human API token and workload token records remain separate. A provider-neutral trust/mapping schema and cloud workload proofs are not implemented; design direction is in ADR-0014.
 
 Current migrations also create audit heads/events/checkpoints, key metadata, local bootstrap and recovery state, encrypted OIDC provider configuration, project and hierarchy key-rotation jobs, encrypted dynamic PostgreSQL provider configuration, lease metadata, hashed idempotency records, and static secret rotation policies/requests. Dynamic lease rows and static rotation requests contain no password or secret value. `teams`, generalized jobs/outbox events, additional credential-provider integrations, DEK-compromise re-encryption metadata and recovery catalog metadata remain future concepts.
 
@@ -46,8 +46,8 @@ Current migrations also create audit heads/events/checkpoints, key metadata, loc
 | `dynamic_credential_providers` | project-scoped PostgreSQL target metadata, organization-KEK reference, wrapped random config DEK, encrypted DSN, status and configuring identity; never plaintext DSN |
 | `dynamic_secret_leases` | opaque lease ID, tenant/provider/principal references, state, expiry, retry/worker lease metadata and hashed issue idempotency/fingerprint; no password column or password material |
 | `dynamic_credential_operations` | lease-scoped hashed idempotency key/fingerprint and renew/revoke state; no response password |
-| `machine_identities` | future independent machine principal: org/scope, name, issuer/audience/config, status, expiry policy |
-| `access_tokens` | future machine identity token verifier and scope metadata; not implemented by Phase 4 personal tokens |
+| `machine_identities` | future provider-neutral machine trust mapping: provider/account, exact subject or role, principal, status and trust version |
+| `access_tokens` | future generalized workload-token verifier and mapping metadata; current Kubernetes workload token storage is in migration `000014`, separate from human personal tokens |
 | `secret_rotation_policies` | tenant-scoped secret interval and next due timestamp; due requests do not contain secret material |
 | `secret_rotation_requests` | due/completion/cancellation state; a normal secret update completes a pending request atomically |
 | `jobs` | durable job state, kind/schema version, idempotency key, tenant/resource, non-secret payload, lease/attempt/status, redacted error code |

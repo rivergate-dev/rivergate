@@ -25,4 +25,4 @@ make -C ../rivergate-deployment config
 7. Confirm the audit trail has start, batch-progress and completion records, with no key bytes, DEKs, wrapped material or secret values.
 8. Repeat the start request while a job is running and confirm it returns the same job rather than creating another active key/job.
 
-Previous key versions remain retained. Do not revoke or delete them as part of this smoke. This increment does not rotate organization KEKs, root keys, the credentials represented by secrets, or dynamically provisioned credentials. Customer-facing KMS APIs are not part of this work and still require a separate design and explicit authorization.
+Previous key versions remain retained. Do not revoke or delete them as part of this smoke. This increment does not rotate organization KEKs, root keys, the credentials represented by secrets, or dynamically provisioned credentials. Customer-facing KMS APIs are approved ANUBIS scope, but are not part of this rotation increment and need their own API/security design.

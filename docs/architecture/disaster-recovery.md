@@ -1,5 +1,7 @@
 # Disaster recovery architecture
 
+This is the OSIRIS backup and recovery contract for Rivergate's own platform state. Automated backup orchestration, recovery catalog and guided restoration are not implemented.
+
 **Status:** Future operational design; backup/restore automation and a recovery catalog are not implemented. Customer-specific RPO/RTO targets remain deployment inputs and must be defined before production.
 
 ## Recoverable state

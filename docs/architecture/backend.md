@@ -35,12 +35,14 @@ Domain types must not import HTTP, Redis, pgx, or vendor SDKs. The crypto packag
 
 Recommended internal package responsibilities:
 
-- `identity`: login/OIDC, sessions, personal API tokens, membership lookup. Independent machine identities remain deferred.
+- `identity`: login/OIDC, sessions, personal API tokens, workload-provider trust, machine-principal mappings, and short-lived workload token exchange. Kubernetes is implemented; common provider configuration and cloud adapters are planned in ADR-0014.
 - `authorization`: normalized principal/resource/action checks, role bindings, policy evaluation and decision reason codes.
 - `secrets`: organization, project, environment, policy and secret use cases. Keep it one Go package grouped by resource in files while the domain is small; extract a package only when a stable interface and independent ownership justify it.
 - `cryptography`: envelope format, AES-GCM, canonical AAD, format migrations, bounds and wrapping primitives.
 - `keymanagement` and `keyprovider`: key metadata/hierarchy service, project/org/root rewrap jobs, organization KEK access for provider-config wrapping, deployment root pinning, and local root-key provider. External KMS/HSM adapters remain future work.
 - `dynamiccredentials`: provider interface and PostgreSQL adapter, encrypted target configuration, durable issue/renew/revoke/expiry state and worker recovery. Additional provider integrations remain future work; static-secret replacement schedules are managed by `internal/secrets`.
+- `horus` (planned): CA hierarchy, certificate policies, issuance/renewal/revocation and inventory through a signing-provider interface; no private signing-key export.
+- `osiris`: current platform telemetry is implemented in `internal/observability`; backup orchestration, recovery catalog, restore verification and key recovery are planned. It does not own ANUBIS's durable secret-access audit chain.
 - `audit`: append-only event API and integrity verification.
 - `platform`: validated config, SQL pool, Redis pool, migrations, HTTP middleware, health checks, bounded Prometheus metrics and optional OpenTelemetry exporters.
 
@@ -90,7 +92,7 @@ For responses containing values, set `Cache-Control: no-store`, disable intermed
 
 ## Identity and authorization flow
 
-Resolve a principal from a verified browser session, personal API token or validated Kubernetes workload token. Personal tokens map to a Rivergate human principal; workload tokens map to a distinct machine principal from an exact configured cluster/namespace/ServiceAccount mapping. Machine organization membership is association-only; explicit scoped policy bindings grant workload permissions. Every protected use case receives an explicit actor, tenant, resource, action, and request ID; use cases must not infer tenant context from an untrusted path alone. Check access to organization, project, environment and operation. Query predicates include organization and parent IDs even after policy evaluation.
+Resolve a principal from a verified browser session, personal API token or validated workload token. Personal tokens map to a Rivergate human principal; workload tokens map to a distinct machine principal from a trusted provider identity mapping. The implemented Kubernetes mapping binds cluster, namespace, ServiceAccount name and UID; additional provider mappings are planned in [ADR-0014](../decisions/0014-workload-identity-and-delivery.md). Machine organization membership is association-only; explicit scoped policy bindings grant workload permissions. Every protected use case receives an explicit actor, tenant, resource, action, and request ID; use cases must not infer tenant context from an untrusted path alone. Check access to organization, project, environment and operation. Query predicates include organization and parent IDs even after policy evaluation.
 
 Initial policy model: RBAC roles with scoped bindings (organization, project, environment, secret) and a small explicit action set. Project permissions inherit to environments and secrets; environment permissions inherit to secrets. Add condition language only when concrete product requirements justify it. Default deny; separate read-metadata from read-value, create/update/delete, version rollback, key admin, policy admin, and audit access. Administrative override is explicit, audited, and not implied by a frontend role label.
 

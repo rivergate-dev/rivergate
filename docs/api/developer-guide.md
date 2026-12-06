@@ -48,7 +48,7 @@ await fetch(`/auth/tokens/${result.item.id}`, {
 
 `rivergate auth logout` only removes the local CLI copy; it does not revoke the server token.
 
-These are user tokens, not independent machine identities. A future machine identity and token-scope model needs a separate security design. Until then, keep token expiry short and grant the user only the policies needed for that client.
+These are user tokens, not workload identities. Production applications should use platform-issued runtime identity and distinct machine principals, as described in [ADR-0014](../decisions/0014-workload-identity-and-delivery.md). Keep personal token expiry short and grant the user only the policies needed for that client.
 
 ## Go SDK
 

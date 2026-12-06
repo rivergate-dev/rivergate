@@ -74,7 +74,7 @@ export function AppShell<V extends string>({ items, view, onSelect, readiness, u
           </div>
         </header>
         <main className="mx-auto w-full max-w-7xl flex-1 px-5 py-7 sm:px-8 sm:py-8">{children}</main>
-        <footer className="border-t border-line px-6 py-4 text-center text-[10px] text-dim">RIVERGATE · ANUBIS Secrets Engine · THOTH health</footer>
+        <footer className="border-t border-line px-6 py-4 text-center text-[10px] text-dim">RIVERGATE · ANUBIS Secrets Engine · OSIRIS health</footer>
       </div>
     </div>
   );

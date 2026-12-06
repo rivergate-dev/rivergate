@@ -29,7 +29,7 @@ Type: Inter; 24px page title, 14px section/card title, 13px nav, 12px labels and
 ```
 Rivergate        Overview
 Product          ANUBIS · Secrets Engine   Access control   Keys and audit
-Administration   Platform administration   THOTH · Observability     (system admins only)
+Administration   Platform administration   OSIRIS · Observability     (system admins only)
 ```
 
 Organization picker lives in the top bar and applies to Overview and the Product group. Platform health is pinned to the sidebar foot and polls `/health/ready` every 15s.
@@ -44,16 +44,16 @@ Organization picker lives in the top bar and applies to Overview and the Product
 
 `Card`/`CardHeader`, `PageHeader`, `Stat`, `StatusPill`, `Alert`, `Meter`, `Button` (primary/secondary/ghost), `EmptyState`, `AppShell`.
 
-Charts: none yet. THOTH exposes only process-lifetime counters, so it uses stat tiles and a single-value `Meter` (PostgreSQL pool). Add time-series charts only once the API exposes history, following the dataviz rules (one axis, thin marks, legend, table view).
+Charts: none yet. OSIRIS exposes only process-lifetime counters, so it uses stat tiles and a single-value `Meter` (PostgreSQL pool). Add time-series charts only once the API exposes history, following the dataviz rules (one axis, thin marks, legend, table view).
 
 ## Pages
 
 - **Overview** (redesigned): readiness pill; selected-organization stats (projects, active keys, non-success among latest 6 audit events); recent audit list; create/rename organization. Audit/keys panels degrade to "not available to this identity" on 403.
-- **THOTH** (redesigned): alerts first, API stats, two pool cards, rotation/lease stats, dependency list, worker job table, export/privacy note.
+- **OSIRIS** (redesigned): alerts first, API stats, two pool cards, rotation/lease stats, dependency list, worker job table, export/privacy note.
 - **Secrets, Access, Keys and audit, Platform admin, Auth pages** (pending): still use the old hardcoded dark classes. Migrate one page per change, replacing hex/slate classes with tokens and ad hoc boxes with `Card`, `StatusPill`, `Alert`, `EmptyState`.
 
 ## Deferred
 
 - Light theme and toggle: add a `[data-theme="light"]` token block (values in rivergate-website/theme.css) once no page uses hardcoded colors.
-- Routing: views are component state today; moving to URL routes (`/secrets`, `/thoth`) enables deep links and browser back.
+- Routing: views are component state today; moving to URL routes (`/secrets`, `/osiris`) enables deep links and browser back.
 - Secrets workspace: master-detail layout (project/env tree, secret list, detail drawer) is the biggest remaining design task.

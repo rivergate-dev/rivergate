@@ -13,10 +13,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/rivergate-dev/rivergate/internal/audit"
-	"github.com/rivergate-dev/rivergate/internal/authorization"
-	"github.com/rivergate-dev/rivergate/internal/config"
-	"github.com/rivergate-dev/rivergate/internal/keyprovider"
+	"github.com/rivergate-dev/rivergate/internal/anubis/kms/keyprovider"
+	"github.com/rivergate-dev/rivergate/internal/platform/audit"
+	"github.com/rivergate-dev/rivergate/internal/platform/authorization"
+	"github.com/rivergate-dev/rivergate/internal/platform/config"
 	"github.com/rivergate-dev/rivergate/internal/platform/httpx"
 )
 

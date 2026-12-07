@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/rivergate-dev/rivergate/internal/dynamiccredentials"
+	"github.com/rivergate-dev/rivergate/internal/anubis/dynamic"
 	"github.com/rivergate-dev/rivergate/internal/platform/httpx"
 )
 

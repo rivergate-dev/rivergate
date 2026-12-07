@@ -13,7 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/rivergate-dev/rivergate/internal/audit/signing"
+	"github.com/rivergate-dev/rivergate/internal/platform/audit/signing"
 )
 
 // CheckpointStore signs each organization's latest uncheckpointed audit head.

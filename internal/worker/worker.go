@@ -8,16 +8,16 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/rivergate-dev/rivergate/internal/audit"
-	"github.com/rivergate-dev/rivergate/internal/audit/signing"
-	"github.com/rivergate-dev/rivergate/internal/config"
-	"github.com/rivergate-dev/rivergate/internal/dynamiccredentials"
-	postgrescredentials "github.com/rivergate-dev/rivergate/internal/dynamiccredentials/postgres"
-	"github.com/rivergate-dev/rivergate/internal/keymanagement"
-	"github.com/rivergate-dev/rivergate/internal/keyprovider"
+	"github.com/rivergate-dev/rivergate/internal/anubis/dynamic"
+	postgrescredentials "github.com/rivergate-dev/rivergate/internal/anubis/dynamic/postgres"
+	"github.com/rivergate-dev/rivergate/internal/anubis/kms"
+	"github.com/rivergate-dev/rivergate/internal/anubis/kms/keyprovider"
+	"github.com/rivergate-dev/rivergate/internal/anubis/secrets"
+	"github.com/rivergate-dev/rivergate/internal/osiris/observability"
+	"github.com/rivergate-dev/rivergate/internal/platform/audit"
+	"github.com/rivergate-dev/rivergate/internal/platform/audit/signing"
+	"github.com/rivergate-dev/rivergate/internal/platform/config"
 	"github.com/rivergate-dev/rivergate/internal/platform/httpx"
-	"github.com/rivergate-dev/rivergate/internal/platform/observability"
-	"github.com/rivergate-dev/rivergate/internal/secrets"
 )
 
 // Run provides the worker lifecycle, health surface, and signed audit checkpoints.

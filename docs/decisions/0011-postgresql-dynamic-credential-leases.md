@@ -8,7 +8,7 @@ ANUBIS needs provider-backed, short-lived credentials with explicit expiration, 
 
 ## Decision
 
-- Implement a provider interface inside the existing `internal/dynamiccredentials` package. Keep the PostgreSQL adapter in `internal/dynamiccredentials/postgres`; keep Rivergate's SQL migration and API composition in their current modules.
+- Implement a provider interface inside the existing `internal/anubis/dynamic` package. Keep the PostgreSQL adapter in `internal/anubis/dynamic/postgres`; keep Rivergate's SQL migration and API composition in their current modules.
 - The first adapter creates a generated `rg_<lease-id>` login role that inherits one DBA-selected, non-login base role. The dedicated provider login can invoke only security-definer functions installed on that target; it cannot issue arbitrary role-management SQL.
 - Provider DSNs are encrypted with a random data key. The data key is wrapped by the organization's active KEK; the provider row stores only the organization key reference, wrapped data key, authenticated ciphertext, and target metadata.
 - Generate a fresh 256-bit password per issue or renewal. Never persist the password in Rivergate's PostgreSQL, Redis, lease rows, logs or audit events. Return it once, after the lease state and success audit event commit together.

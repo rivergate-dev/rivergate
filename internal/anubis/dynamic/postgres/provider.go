@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/rivergate-dev/rivergate/internal/dynamiccredentials"
+	"github.com/rivergate-dev/rivergate/internal/anubis/dynamic"
 )
 
 type Config struct {

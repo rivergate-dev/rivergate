@@ -8,11 +8,11 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/rivergate-dev/rivergate/internal/audit"
-	"github.com/rivergate-dev/rivergate/internal/cryptography"
-	"github.com/rivergate-dev/rivergate/internal/dynamiccredentials"
-	"github.com/rivergate-dev/rivergate/internal/identity"
-	"github.com/rivergate-dev/rivergate/internal/keymanagement"
+	"github.com/rivergate-dev/rivergate/internal/anubis/dynamic"
+	"github.com/rivergate-dev/rivergate/internal/anubis/encryption"
+	"github.com/rivergate-dev/rivergate/internal/anubis/kms"
+	"github.com/rivergate-dev/rivergate/internal/platform/audit"
+	"github.com/rivergate-dev/rivergate/internal/platform/auth"
 )
 
 const maxSecretSize = cryptography.MaxPlaintextSize

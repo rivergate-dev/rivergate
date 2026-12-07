@@ -6,10 +6,11 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/rivergate-dev/rivergate/internal/audit"
-	"github.com/rivergate-dev/rivergate/internal/authorization"
-	"github.com/rivergate-dev/rivergate/internal/identity"
-	"github.com/rivergate-dev/rivergate/internal/keymanagement"
+	"github.com/rivergate-dev/rivergate/internal/anubis/kms"
+	"github.com/rivergate-dev/rivergate/internal/platform/audit"
+	"github.com/rivergate-dev/rivergate/internal/platform/auth"
+	"github.com/rivergate-dev/rivergate/internal/platform/authorization"
+	"github.com/rivergate-dev/rivergate/internal/platform/tenancy"
 )
 
 func (s *Service) ListOrganizations(ctx context.Context, principalID string) ([]Organization, error) {
@@ -209,7 +210,7 @@ func (s *Service) RevokeMember(ctx context.Context, principalID, orgID, memberID
 	return nil
 }
 
-func (s *Service) ListPolicyBindings(ctx context.Context, principalID, orgID, scopeType, scopeID string) ([]identity.PolicyBinding, error) {
+func (s *Service) ListPolicyBindings(ctx context.Context, principalID, orgID, scopeType, scopeID string) ([]tenancy.PolicyBinding, error) {
 	if !validScopedPolicyScope(authorization.ScopeType(scopeType)) || scopeID == "" {
 		return nil, ErrInvalid
 	}
@@ -226,9 +227,9 @@ func (s *Service) ListPolicyBindings(ctx context.Context, principalID, orgID, sc
 		return nil, ErrUnavailable
 	}
 	defer rows.Close()
-	items := make([]identity.PolicyBinding, 0)
+	items := make([]tenancy.PolicyBinding, 0)
 	for rows.Next() {
-		var item identity.PolicyBinding
+		var item tenancy.PolicyBinding
 		if err := rows.Scan(&item.ID, &item.OrganizationID, &item.PrincipalID, &item.ScopeType,
 			&item.ScopeID, &item.Role, &item.Status, &item.CreatedAt); err != nil {
 			return nil, ErrUnavailable
@@ -244,24 +245,24 @@ func (s *Service) ListPolicyBindings(ctx context.Context, principalID, orgID, sc
 	return items, nil
 }
 
-func (s *Service) GrantPolicyBinding(ctx context.Context, principalID, orgID, memberID, scopeType, scopeID, role, requestID string) (identity.PolicyBinding, error) {
+func (s *Service) GrantPolicyBinding(ctx context.Context, principalID, orgID, memberID, scopeType, scopeID, role, requestID string) (tenancy.PolicyBinding, error) {
 	scope := authorization.ScopeType(scopeType)
 	if !validScopedPolicyScope(scope) || memberID == "" || scopeID == "" || !validPolicyRole(authorization.Role(role)) {
-		return identity.PolicyBinding{}, ErrInvalid
+		return tenancy.PolicyBinding{}, ErrInvalid
 	}
 	if err := s.authorize(ctx, principalID, orgID, authorization.Organization, orgID, authorization.ManagePolicy, "policy.binding.grant"); err != nil {
-		return identity.PolicyBinding{}, err
+		return tenancy.PolicyBinding{}, err
 	}
 	if err := s.validatePolicyTarget(ctx, orgID, scope, scopeID); err != nil {
-		return identity.PolicyBinding{}, err
+		return tenancy.PolicyBinding{}, err
 	}
 	item, err := s.identities.GrantPolicyBinding(ctx, principalID, memberID, orgID, scope, scopeID,
 		authorization.Role(role), requestID)
 	if err != nil {
 		if auditErr := s.record(ctx, orgID, principalID, "policy.binding.grant", "policy-scope", scopeID, "failure"); auditErr != nil {
-			return identity.PolicyBinding{}, auditErr
+			return tenancy.PolicyBinding{}, auditErr
 		}
-		return identity.PolicyBinding{}, ErrConflict
+		return tenancy.PolicyBinding{}, ErrConflict
 	}
 	return item, nil
 }

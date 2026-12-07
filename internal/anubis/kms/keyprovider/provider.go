@@ -4,7 +4,7 @@ package keyprovider
 import (
 	"context"
 
-	"github.com/rivergate-dev/rivergate/internal/cryptography"
+	"github.com/rivergate-dev/rivergate/internal/anubis/encryption"
 )
 
 type Reference struct {

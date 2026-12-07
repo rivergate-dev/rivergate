@@ -4,31 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
-	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/rivergate-dev/rivergate/internal/audit"
-	"github.com/rivergate-dev/rivergate/internal/authorization"
+	"github.com/rivergate-dev/rivergate/internal/platform/audit"
+	"github.com/rivergate-dev/rivergate/internal/platform/authorization"
+	"github.com/rivergate-dev/rivergate/internal/platform/tenancy"
 )
-
-var tenantIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
-
-type PolicyBinding struct {
-	ID             string    `json:"id"`
-	OrganizationID string    `json:"organization_id"`
-	PrincipalID    string    `json:"principal_id"`
-	ScopeType      string    `json:"scope_type"`
-	ScopeID        string    `json:"scope_id"`
-	Role           string    `json:"role"`
-	Status         string    `json:"status"`
-	CreatedAt      time.Time `json:"created_at"`
-}
 
 // CreateOrganization creates the tenant anchor and initial owner atomically.
 // Only an explicitly authorized system administrator may create an organization.
 func (s *Store) CreateOrganization(ctx context.Context, actorID, organizationID, slug, displayName, requestID string) error {
-	if actorID == "" || !tenantIDPattern.MatchString(organizationID) || !tenantIDPattern.MatchString(slug) ||
+	if actorID == "" || !tenancy.ValidIdentifier(organizationID) || !tenancy.ValidIdentifier(slug) ||
 		displayName == "" || len(displayName) > 255 || requestID == "" {
 		return errors.New("invalid organization creation request")
 	}
@@ -72,7 +58,7 @@ func (s *Store) CreateOrganization(ctx context.Context, actorID, organizationID,
 // binding in one audited transaction. An admin cannot grant another owner.
 func (s *Store) GrantOrganizationRole(ctx context.Context, actorID, principalID, organizationID string,
 	role authorization.Role, requestID string) error {
-	if actorID == "" || principalID == "" || !tenantIDPattern.MatchString(organizationID) || requestID == "" || !validTenantRole(role) {
+	if actorID == "" || principalID == "" || !tenancy.ValidIdentifier(organizationID) || requestID == "" || !validTenantRole(role) {
 		return errors.New("invalid organization membership request")
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
@@ -153,7 +139,7 @@ func (s *Store) GrantOrganizationRole(ctx context.Context, actorID, principalID,
 // RevokeOrganizationMembership suspends a tenant member and revokes all of
 // their active organization, project, environment, and secret bindings.
 func (s *Store) RevokeOrganizationMembership(ctx context.Context, actorID, principalID, organizationID, requestID string) error {
-	if actorID == "" || principalID == "" || !tenantIDPattern.MatchString(organizationID) || requestID == "" {
+	if actorID == "" || principalID == "" || !tenancy.ValidIdentifier(organizationID) || requestID == "" {
 		return errors.New("invalid organization membership revocation request")
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
@@ -228,8 +214,8 @@ type policyQueryer interface {
 
 func authorizeUsing(ctx context.Context, queryer policyQueryer, principalID, organizationID string,
 	scope authorization.ScopeType, scopeID string, action authorization.Action) (bool, error) {
-	if principalID == "" || !tenantIDPattern.MatchString(organizationID) || !authorization.ValidScope(scope) ||
-		!tenantIDPattern.MatchString(scopeID) || action == "" || (scope == authorization.Organization && scopeID != organizationID) {
+	if principalID == "" || !tenancy.ValidIdentifier(organizationID) || !authorization.ValidScope(scope) ||
+		!tenancy.ValidIdentifier(scopeID) || action == "" || (scope == authorization.Organization && scopeID != organizationID) {
 		return false, nil
 	}
 	rows, err := queryer.Query(ctx, `SELECT b.role FROM policy_bindings b
@@ -273,37 +259,37 @@ func authorizeUsing(ctx context.Context, queryer policyQueryer, principalID, org
 // actor's policy-management permission, target membership, binding and audit
 // event are checked or persisted in one transaction.
 func (s *Store) GrantPolicyBinding(ctx context.Context, actorID, principalID, organizationID string,
-	scope authorization.ScopeType, scopeID string, role authorization.Role, requestID string) (PolicyBinding, error) {
-	if actorID == "" || principalID == "" || !tenantIDPattern.MatchString(organizationID) ||
-		!validScopedPolicyScope(scope) || !tenantIDPattern.MatchString(scopeID) ||
+	scope authorization.ScopeType, scopeID string, role authorization.Role, requestID string) (tenancy.PolicyBinding, error) {
+	if actorID == "" || principalID == "" || !tenancy.ValidIdentifier(organizationID) ||
+		!validScopedPolicyScope(scope) || !tenancy.ValidIdentifier(scopeID) ||
 		!validPolicyRole(role) || requestID == "" {
-		return PolicyBinding{}, errors.New("invalid policy binding request")
+		return tenancy.PolicyBinding{}, errors.New("invalid policy binding request")
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return PolicyBinding{}, errors.New("begin policy binding change")
+		return tenancy.PolicyBinding{}, errors.New("begin policy binding change")
 	}
 	defer tx.Rollback(context.Background())
 	var status string
 	if err := tx.QueryRow(ctx, `SELECT status FROM organizations WHERE organization_id = $1 FOR UPDATE`, organizationID).Scan(&status); err != nil || status != "active" {
-		return PolicyBinding{}, errors.New("organization is unavailable")
+		return tenancy.PolicyBinding{}, errors.New("organization is unavailable")
 	}
 	allowed, err := authorizeUsing(ctx, tx, actorID, organizationID, scope, scopeID, authorization.ManagePolicy)
 	if err != nil || !allowed {
-		return PolicyBinding{}, errors.New("policy binding change is not authorized")
+		return tenancy.PolicyBinding{}, errors.New("policy binding change is not authorized")
 	}
 	var member bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1 FROM organization_memberships m JOIN identities i USING (principal_id)
 		WHERE m.organization_id = $1 AND m.principal_id = $2 AND m.status = 'active' AND i.status = 'active')`,
 		organizationID, principalID).Scan(&member); err != nil || !member {
-		return PolicyBinding{}, errors.New("target identity is not an active organization member")
+		return tenancy.PolicyBinding{}, errors.New("target identity is not an active organization member")
 	}
 	bindingID, err := randomID()
 	if err != nil {
-		return PolicyBinding{}, errors.New("generate policy binding identifier")
+		return tenancy.PolicyBinding{}, errors.New("generate policy binding identifier")
 	}
-	var binding PolicyBinding
+	var binding tenancy.PolicyBinding
 	err = tx.QueryRow(ctx, `INSERT INTO policy_bindings
 		(binding_id, organization_id, principal_id, scope_type, scope_id, role)
 		VALUES ($1,$2,$3,$4,$5,$6)
@@ -314,17 +300,17 @@ func (s *Store) GrantPolicyBinding(ctx context.Context, actorID, principalID, or
 		&binding.ID, &binding.OrganizationID, &binding.PrincipalID, &binding.ScopeType,
 		&binding.ScopeID, &binding.Role, &binding.Status, &binding.CreatedAt)
 	if err != nil {
-		return PolicyBinding{}, errors.New("write policy binding")
+		return tenancy.PolicyBinding{}, errors.New("write policy binding")
 	}
 	if err := s.audit.AppendInTransaction(ctx, tx, audit.Event{
 		Organization: organizationID, ActorType: "human", ActorID: actorID,
 		Action: "policy.binding.grant", ResourceType: "policy-binding", ResourceID: binding.ID,
 		Outcome: "success", RequestID: requestID,
 	}); err != nil {
-		return PolicyBinding{}, fmt.Errorf("persist policy binding audit: %w", err)
+		return tenancy.PolicyBinding{}, fmt.Errorf("persist policy binding audit: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return PolicyBinding{}, errors.New("commit policy binding change")
+		return tenancy.PolicyBinding{}, errors.New("commit policy binding change")
 	}
 	return binding, nil
 }
@@ -332,8 +318,8 @@ func (s *Store) GrantPolicyBinding(ctx context.Context, actorID, principalID, or
 // RevokePolicyBinding revokes an existing scoped binding only after the actor
 // is authorized to administer policies at that resource scope.
 func (s *Store) RevokePolicyBinding(ctx context.Context, actorID, organizationID, bindingID, requestID string) error {
-	if actorID == "" || !tenantIDPattern.MatchString(organizationID) ||
-		!tenantIDPattern.MatchString(bindingID) || requestID == "" {
+	if actorID == "" || !tenancy.ValidIdentifier(organizationID) ||
+		!tenancy.ValidIdentifier(bindingID) || requestID == "" {
 		return errors.New("invalid policy revocation request")
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
@@ -341,7 +327,7 @@ func (s *Store) RevokePolicyBinding(ctx context.Context, actorID, organizationID
 		return errors.New("begin policy revocation")
 	}
 	defer tx.Rollback(context.Background())
-	var binding PolicyBinding
+	var binding tenancy.PolicyBinding
 	err = tx.QueryRow(ctx, `SELECT binding_id, organization_id, principal_id, scope_type, scope_id, role, status, created_at
 		FROM policy_bindings WHERE organization_id = $1 AND binding_id = $2 AND scope_type <> 'organization' FOR UPDATE`,
 		organizationID, bindingID).Scan(&binding.ID, &binding.OrganizationID, &binding.PrincipalID,

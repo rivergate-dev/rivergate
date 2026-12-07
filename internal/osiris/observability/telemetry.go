@@ -329,7 +329,7 @@ func New(ctx context.Context, service string, logger *slog.Logger) (*Telemetry, 
 		metricOptions = append(metricOptions, sdkmetric.WithReader(reader))
 	}
 	t.meterProvider = sdkmetric.NewMeterProvider(metricOptions...)
-	t.meter = t.meterProvider.Meter("github.com/rivergate-dev/rivergate/internal/platform/observability")
+	t.meter = t.meterProvider.Meter("github.com/rivergate-dev/rivergate/internal/osiris/observability")
 	t.requestCountOTel, err = t.meter.Int64Counter("http.server.request.count", metric.WithDescription("HTTP requests served by this process"))
 	if err != nil {
 		return nil, fmt.Errorf("create HTTP request counter: %w", err)
@@ -387,7 +387,7 @@ func New(ctx context.Context, service string, logger *slog.Logger) (*Telemetry, 
 		}
 	}
 	t.traceProvider = sdktrace.NewTracerProvider(traceOptions...)
-	t.tracer = t.traceProvider.Tracer("github.com/rivergate-dev/rivergate/internal/platform/observability")
+	t.tracer = t.traceProvider.Tracer("github.com/rivergate-dev/rivergate/internal/osiris/observability")
 	otel.SetMeterProvider(t.meterProvider)
 	otel.SetTracerProvider(t.traceProvider)
 	otel.SetTextMapPropagator(propagation.TraceContext{})

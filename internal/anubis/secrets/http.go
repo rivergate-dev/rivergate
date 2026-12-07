@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/rivergate-dev/rivergate/internal/identity"
+	"github.com/rivergate-dev/rivergate/internal/platform/auth"
 	"github.com/rivergate-dev/rivergate/internal/platform/httpx"
 )
 

@@ -16,7 +16,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/rivergate-dev/rivergate/internal/cryptography"
+	"github.com/rivergate-dev/rivergate/internal/anubis/encryption"
 )
 
 var rootFileMagic = []byte("RIVRGK01")

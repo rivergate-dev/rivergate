@@ -4,9 +4,12 @@
 
 ## Repository layout
 
-- `cmd/server`, `cmd/worker`, `cmd/migrate`, `cmd/root-keygen`, `cmd/audit-keygen`, `cmd/bootstrap-admin`, `cmd/recovery-admin`: Go services and key/identity provisioning commands.
+- `cmd/api`, `cmd/worker`, `cmd/migrate`, `cmd/root-keygen`, `cmd/audit-keygen`, `cmd/bootstrap-admin`, `cmd/recovery-admin`: Go services and key/identity provisioning commands.
 - `api/openapi.yaml`: canonical OpenAPI contract served by the API.
-- `internal/`: configuration, platform adapters, identity, authorization, cryptography, key management, secret APIs, OSIRIS observability and planned OSIRIS recovery workflows.
+- `internal/platform/`: shared auth, tenancy, authorization, audit, database, cache, migrations, HTTP and logging foundations.
+- `internal/anubis/`: ANUBIS secrets, encryption, KMS/key providers and dynamic credential packages.
+- `internal/osiris/`: OSIRIS platform observability; backup and recovery packages are planned.
+- `internal/horus/`: HORUS package boundaries are in design; certificate services are not implemented.
 - `internal/platform/migrations/sql`: ordered, embedded PostgreSQL migrations.
 - `dashboard/`: Rivergate's authenticated product dashboard (React, TypeScript and Vite). It is part of this application repo and is not the public rivergate.dev website.
 - `docs/architecture`, `docs/decisions`: system design and accepted ADRs.

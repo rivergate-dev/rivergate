@@ -7,7 +7,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"github.com/rivergate-dev/rivergate/internal/config"
+	"github.com/rivergate-dev/rivergate/internal/platform/config"
 )
 
 type Client struct {

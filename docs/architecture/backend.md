@@ -4,14 +4,14 @@
 
 ## Runtime topology
 
-The root Go module is `github.com/rivergate-dev/rivergate` and uses `cmd/server`, `cmd/worker`, and `cmd/migrate`. The API and worker share internal packages but have separate entry points and process roles. The migration command is a one-shot deployment job; application instances never auto-run schema changes at startup. The dashboard is an independent npm package under `dashboard/`. The CLI, SDK, and Kubernetes Operator are maintained as sibling Go modules.
+The root Go module is `github.com/rivergate-dev/rivergate` and uses `cmd/api`, `cmd/worker`, and `cmd/migrate`. The API and worker share internal packages but have separate entry points and process roles. The migration command is a one-shot deployment job; application instances never auto-run schema changes at startup. The dashboard is an independent npm package under `dashboard/`. The CLI, SDK, and Kubernetes Operator are maintained as sibling Go modules.
 
 The foundation uses Go 1.27, [`chi` v5.4.0](https://github.com/go-chi/chi/releases) for routing, [`pgx` v5.13.0](https://github.com/jackc/pgx/blob/master/CHANGELOG.md)/`pgxpool` for PostgreSQL, [`go-redis` v9.24.1](https://github.com/redis/go-redis/releases) for Redis, and `go-oidc`/`oauth2` for human OIDC. Dependencies are pinned in `go.mod`, `go.sum`, and `dashboard/package-lock.json`; the developer reported a successful Go build before the current authentication changes. These versions were selected from upstream release information; update them through routine dependency review. Use Go `slog` for structured logs. Use explicit interfaces around infrastructure at module boundaries, without abstracting every query or adding a generic repository framework.
 
 ## Phase 1 implementation status: complete
 
-- `internal/config` loads defaults, a strict JSON config file and environment overrides; password values come from protected files and are excluded from config logging. Production rejects database TLS modes below `verify-ca`.
-- `internal/platform/postgres` creates a bounded `pgxpool`; `internal/platform/redispool` provides a Redis client and ping adapter. The API and worker expose `/health/live` and `/health/ready`.
+- `internal/platform/config` loads defaults, a strict JSON config file and environment overrides; password values come from protected files and are excluded from config logging. Production rejects database TLS modes below `verify-ca`.
+- `internal/platform/database` creates a bounded `pgxpool`; `internal/platform/cache` provides a Redis client and ping adapter. The API and worker expose `/health/live` and `/health/ready`.
 - `internal/platform/migrations` embeds ordered SQL files, serializes migration runs with a PostgreSQL advisory lock and records SHA-256 checksums. Editing an already-applied migration is an error. Migrations are transactional and run only through `cmd/migrate`.
 - `internal/platform/httpx` supplies request IDs, panic recovery, stable sanitized JSON errors and health handlers. It never logs panic values or dependency errors in health responses.
 - `internal/platform/logging` initializes JSON or text `slog` output. Phase 1 contains no secret business data or key material.
@@ -31,20 +31,27 @@ HTTP / worker adapters -> application use cases -> domain packages
                              PostgreSQL / Redis / local key provider
 ```
 
-Domain types must not import HTTP, Redis, pgx, or vendor SDKs. The crypto package exposes byte-oriented encrypt/decrypt and key-provider contracts, and accepts an explicit immutable context for AAD. It does not decide whether a caller may access a secret. Authorization occurs before the operation and is independently tested.
+Keep this as one Go module and one modular monolith: module ownership is reflected in package paths and internal interfaces, not separate binaries or service deployments. Shared platform packages support the product modules; module implementation packages do not get copied into a second infrastructure layer.
+
+Domain types must not import HTTP, Redis, pgx, or vendor SDKs. The ANUBIS encryption package exposes byte-oriented encrypt/decrypt and key-provider contracts, and accepts an explicit immutable context for AAD. It does not decide whether a caller may access a secret. Authorization occurs before the operation and is independently tested.
 
 Recommended internal package responsibilities:
 
-- `identity`: login/OIDC, sessions, personal API tokens, workload-provider trust, machine-principal mappings, and short-lived workload token exchange. Kubernetes is implemented; common provider configuration and cloud adapters are planned in ADR-0014.
-- `authorization`: normalized principal/resource/action checks, role bindings, policy evaluation and decision reason codes.
-- `secrets`: organization, project, environment, policy and secret use cases. Keep it one Go package grouped by resource in files while the domain is small; extract a package only when a stable interface and independent ownership justify it.
-- `cryptography`: envelope format, AES-GCM, canonical AAD, format migrations, bounds and wrapping primitives.
-- `keymanagement` and `keyprovider`: key metadata/hierarchy service, project/org/root rewrap jobs, organization KEK access for provider-config wrapping, deployment root pinning, and local root-key provider. External KMS/HSM adapters remain future work.
-- `dynamiccredentials`: provider interface and PostgreSQL adapter, encrypted target configuration, durable issue/renew/revoke/expiry state and worker recovery. Additional provider integrations remain future work; static-secret replacement schedules are managed by `internal/secrets`.
-- `horus` (planned): CA hierarchy, certificate policies, issuance/renewal/revocation and inventory through a signing-provider interface; no private signing-key export.
-- `osiris`: current platform telemetry is implemented in `internal/observability`; backup orchestration, recovery catalog, restore verification and key recovery are planned. It does not own ANUBIS's durable secret-access audit chain.
-- `audit`: append-only event API and integrity verification.
-- `platform`: validated config, SQL pool, Redis pool, migrations, HTTP middleware, health checks, bounded Prometheus metrics and optional OpenTelemetry exporters.
+- `platform/auth`: human OIDC, sessions, personal API tokens, workload-provider trust, machine-principal mappings and short-lived workload token exchange. Cloud adapters are planned in ADR-0014.
+- `platform/tenancy`: shared tenant identifier validation and membership/policy-binding data types; tenant operations remain implemented by the auth store until extracted behind a stable service boundary.
+- `platform/authorization`: normalized principal/resource/action checks, role bindings, policy evaluation and decision reason codes.
+- `platform/audit`: append-only event API, signing and integrity verification.
+- `platform/database` and `platform/cache`: PostgreSQL and Redis adapters.
+- `anubis/secrets`: organizations, projects, environments, secret/version workflows, HTTP routes and scheduled replacement requests.
+- `anubis/encryption`: envelope format, AES-GCM, canonical AAD, bounds and wrapping primitives.
+- `anubis/kms` and `anubis/kms/keyprovider`: key metadata/hierarchy service, project/org/root rewrap jobs, organization KEK access for provider-config wrapping, deployment root pinning and local root-key provider. External KMS/HSM adapters remain future work.
+- `anubis/dynamic`: provider interface, PostgreSQL adapter, encrypted target configuration and durable lease lifecycle. Additional providers remain future work.
+- `osiris/observability`: current Rivergate health, metrics, logs and traces implementation. Backup orchestration, recovery catalog, restore verification and key recovery remain planned.
+- `horus`: planned CA, certificate lifecycle, internal TLS, ACME and Kubernetes automation packages; no HORUS service is implemented yet.
+- `platform/httpx`, `platform/logging`, `platform/config` and `platform/migrations`: shared runtime plumbing. The existing migration directory remains embedded here so forward-only checksums and migration identity stay intact.
+- `server` and `worker`: process composition and lifecycle; module packages own domain rules.
+
+There is no generic event bus/outbox package yet. Add `platform/events` only with a concrete event-delivery contract; audit records remain a separate durable security stream.
 
 ## API contract
 

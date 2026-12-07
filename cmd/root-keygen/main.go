@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/rivergate-dev/rivergate/internal/keyprovider"
+	"github.com/rivergate-dev/rivergate/internal/anubis/kms/keyprovider"
 )
 
 func main() {

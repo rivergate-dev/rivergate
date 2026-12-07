@@ -15,13 +15,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rivergate-dev/rivergate/internal/audit"
-	"github.com/rivergate-dev/rivergate/internal/audit/signing"
-	"github.com/rivergate-dev/rivergate/internal/config"
-	"github.com/rivergate-dev/rivergate/internal/keymanagement"
-	"github.com/rivergate-dev/rivergate/internal/keyprovider"
+	"github.com/rivergate-dev/rivergate/internal/anubis/kms"
+	"github.com/rivergate-dev/rivergate/internal/anubis/kms/keyprovider"
+	"github.com/rivergate-dev/rivergate/internal/platform/audit"
+	"github.com/rivergate-dev/rivergate/internal/platform/audit/signing"
+	"github.com/rivergate-dev/rivergate/internal/platform/config"
+	"github.com/rivergate-dev/rivergate/internal/platform/database"
 	"github.com/rivergate-dev/rivergate/internal/platform/migrations"
-	"github.com/rivergate-dev/rivergate/internal/platform/postgres"
 )
 
 func TestAuditAppendChainAndSignedCheckpoint(t *testing.T) {

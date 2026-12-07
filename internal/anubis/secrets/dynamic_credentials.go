@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/rivergate-dev/rivergate/internal/authorization"
-	"github.com/rivergate-dev/rivergate/internal/dynamiccredentials"
+	"github.com/rivergate-dev/rivergate/internal/anubis/dynamic"
+	"github.com/rivergate-dev/rivergate/internal/platform/authorization"
 )
 
 func (s *Service) RegisterDynamicCredentialProvider(ctx context.Context, principalID, organizationID, projectID, dsn string) (dynamiccredentials.ProviderMetadata, error) {

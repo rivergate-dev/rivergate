@@ -12,10 +12,10 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/rivergate-dev/rivergate/internal/audit"
-	"github.com/rivergate-dev/rivergate/internal/config"
-	"github.com/rivergate-dev/rivergate/internal/identity"
-	"github.com/rivergate-dev/rivergate/internal/platform/postgres"
+	"github.com/rivergate-dev/rivergate/internal/platform/audit"
+	"github.com/rivergate-dev/rivergate/internal/platform/auth"
+	"github.com/rivergate-dev/rivergate/internal/platform/config"
+	"github.com/rivergate-dev/rivergate/internal/platform/database"
 )
 
 const (

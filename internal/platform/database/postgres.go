@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/rivergate-dev/rivergate/internal/config"
+	"github.com/rivergate-dev/rivergate/internal/platform/config"
 )
 
 func NewPool(ctx context.Context, cfg config.Database, tracers ...pgx.QueryTracer) (*pgxpool.Pool, error) {

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/rivergate-dev/rivergate/internal/platform/observability"
 )
 
 type requestIDKey struct{}
@@ -100,13 +99,8 @@ func (h HealthHandler) Router(logger *slog.Logger) http.Handler {
 		r.Use(middleware.Middleware)
 	}
 	r.Use(Recoverer(logger))
-	if telemetry, ok := h.Telemetry.(interface {
-		WorkerSnapshot() observability.WorkerTelemetrySnapshot
-	}); ok {
-		r.Get("/health/observability", func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Cache-Control", "no-store")
-			WriteJSON(w, http.StatusOK, telemetry.WorkerSnapshot())
-		})
+	if extension, ok := h.Telemetry.(interface{ RegisterHealthEndpoints(chi.Router) }); ok {
+		extension.RegisterHealthEndpoints(r)
 	}
 	h.Register(r)
 	r.NotFound(func(w http.ResponseWriter, req *http.Request) {

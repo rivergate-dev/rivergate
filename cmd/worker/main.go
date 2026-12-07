@@ -8,13 +8,13 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/rivergate-dev/rivergate/internal/audit/signing"
-	"github.com/rivergate-dev/rivergate/internal/config"
-	"github.com/rivergate-dev/rivergate/internal/keyprovider"
+	"github.com/rivergate-dev/rivergate/internal/anubis/kms/keyprovider"
+	"github.com/rivergate-dev/rivergate/internal/osiris/observability"
+	"github.com/rivergate-dev/rivergate/internal/platform/audit/signing"
+	"github.com/rivergate-dev/rivergate/internal/platform/cache"
+	"github.com/rivergate-dev/rivergate/internal/platform/config"
+	"github.com/rivergate-dev/rivergate/internal/platform/database"
 	"github.com/rivergate-dev/rivergate/internal/platform/logging"
-	"github.com/rivergate-dev/rivergate/internal/platform/observability"
-	"github.com/rivergate-dev/rivergate/internal/platform/postgres"
-	"github.com/rivergate-dev/rivergate/internal/platform/redispool"
 	"github.com/rivergate-dev/rivergate/internal/worker"
 )
 

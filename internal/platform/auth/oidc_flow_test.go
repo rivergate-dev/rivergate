@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rivergate-dev/rivergate/internal/keyprovider"
+	"github.com/rivergate-dev/rivergate/internal/anubis/kms/keyprovider"
 )
 
 type memoryFlowCache struct{ values map[string][]byte }

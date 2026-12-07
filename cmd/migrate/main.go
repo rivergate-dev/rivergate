@@ -6,10 +6,10 @@ import (
 	"os"
 	"time"
 
-	"github.com/rivergate-dev/rivergate/internal/config"
+	"github.com/rivergate-dev/rivergate/internal/platform/config"
+	"github.com/rivergate-dev/rivergate/internal/platform/database"
 	"github.com/rivergate-dev/rivergate/internal/platform/logging"
 	"github.com/rivergate-dev/rivergate/internal/platform/migrations"
-	"github.com/rivergate-dev/rivergate/internal/platform/postgres"
 )
 
 func main() {

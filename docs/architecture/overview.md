@@ -53,20 +53,20 @@ Internal key management protects Rivergate-stored secret data. Customer-facing K
 
 | Component | Owns | Must not own |
 |---|---|---|
-| `identity` | local first-run administrator/password-change flow, administrator-managed OIDC, sessions, principal-bound API tokens, workload-provider trust, machine-principal mapping and short-lived exchange | secret decryption; cloud workload adapters beyond Kubernetes are planned in ADR-0014 |
-| `authorization` | policy evaluation and resource/action decisions | UI-only enforcement |
-| `secrets` | organization, project, environment, policy, secret metadata, immutable versions, retrieval, rollback, and scheduled replacement requests | root key material; external credential mutation without an approved provider |
-| `cryptography` | AEAD, envelope format, AAD encoding, crypto metadata validation | HTTP, SQL or tenant policy |
-| `keymanagement` | key metadata and hierarchy service; resumable project/org/root rewrap | secret API transport; key retirement |
-| `dynamiccredentials` | PostgreSQL credential provider contract, encrypted provider configuration, durable lease lifecycle and expiry/revoke worker | general KMS API, additional providers, raw credentials at rest |
+| `platform/auth` | local first-run administrator/password-change flow, administrator-managed OIDC, sessions, principal-bound API tokens, workload-provider trust, machine-principal mapping and short-lived exchange | secret decryption; cloud workload adapters beyond Kubernetes are planned in ADR-0014 |
+| `platform/tenancy` | tenant identifier validation and shared membership/policy-binding types | tenant persistence and authorization decisions |
+| `platform/authorization` | policy evaluation and resource/action decisions | UI-only enforcement |
+| `anubis/secrets` | organization, project, environment, policy, secret metadata, immutable versions, retrieval, rollback, and scheduled replacement requests | root key material; external credential mutation without an approved provider |
+| `anubis/encryption` | AEAD, envelope format, AAD encoding, crypto metadata validation | HTTP, SQL or tenant policy |
+| `anubis/kms` and `anubis/kms/keyprovider` | key metadata and hierarchy service, resumable project/org/root rewrap, local root-key custody and wrap/unwrap adapter | secret API transport, key retirement, plaintext root-key persistence in PostgreSQL or Redis |
+| `anubis/dynamic` | PostgreSQL credential provider contract, encrypted provider configuration, durable lease lifecycle and expiry/revoke worker | general KMS API, additional providers, raw credentials at rest |
 | `horus` (planned) | CA hierarchy, certificate policy/lifecycle, issuer inventory and signing-provider adapters | raw signing-key export; issuance before custody/revocation/recovery design |
-| `osiris` | Platform metrics, logs, traces, health and alert views; planned backup orchestration, recovery catalog, restore verification and key recovery | customer application monitoring, ANUBIS access-audit ownership, unsafe key export or declaring backups recoverable without restore verification |
-| `keyprovider` | local root-key custody and wrap/unwrap adapter | plaintext root-key persistence in PostgreSQL or Redis |
-| `audit` | durable security events and integrity proofs | operational logs as audit source |
+| `osiris/observability` | Rivergate platform metrics, logs, traces, health and alert views; backup orchestration, recovery catalog, restore verification and key recovery are planned | customer application monitoring, ANUBIS access-audit ownership, unsafe key export or declaring backups recoverable without restore verification |
+| `platform/audit` | durable security events and integrity proofs | operational logs as audit source |
 | `platform` | config, PostgreSQL/Redis clients, migrations, HTTP middleware and health | domain policy decisions |
-| `server`, `worker` | process composition and lifecycle; worker health, checkpoints, key rewraps, lease expiry, and scheduled replacement requests | domain rules or a claim of job processing |
+| `internal/server`, `internal/worker` | API composition and process lifecycle; worker health, checkpoints, key rewraps, lease expiry, and scheduled replacement requests | domain rules or a claim of job processing |
 
-Domain packages depend on interfaces, not concrete adapters. `cryptography` remains independent of `secrets`, SQL, and HTTP. Composition happens in `cmd/server` and `cmd/worker`. Keep shared packages internal initially; extract only after a real deployment boundary is justified.
+Domain packages depend on interfaces, not concrete adapters. `anubis/encryption` remains independent of `anubis/secrets`, SQL, and HTTP. Composition happens in `cmd/api` and `cmd/worker`. Keep shared packages internal initially; extract only after a real deployment boundary is justified.
 
 ## Main request and data flows
 
@@ -123,8 +123,12 @@ Initial consistency is transactional within PostgreSQL. External side effects (K
 ## Current repository layout
 
 ```text
-cmd/{server,worker,migrate,bootstrap-admin,recovery-admin,root-keygen,audit-keygen}/
-internal/{audit,authorization,config,cryptography,dynamiccredentials,identity,keymanagement,keyprovider,secrets,server,worker,platform}/
+cmd/{api,worker,migrate,bootstrap-admin,recovery-admin,root-keygen,root-key-rotate,audit-keygen}/
+internal/platform/{auth,authorization,tenancy,audit,database,cache,config,httpx,logging,migrations}/
+internal/anubis/{secrets,encryption,kms/keyprovider,dynamic}/
+internal/osiris/observability/
+internal/horus/ (planned)
+internal/{server,worker}/
 internal/platform/migrations/sql/
 api/openapi.yaml
 go.mod
@@ -134,7 +138,7 @@ docs/{architecture,decisions,operations}/
 
 The CLI, Go SDK, Kubernetes Operator, Helm chart, deployment files, and public website live in sibling repositories: `rivergate-cli`, `rivergate-sdk-go`, `rivergate-operator`, `rivergate-helm`, `rivergate-deployment`, and `rivergate-website`. The SDK package is at the root of its module. The backend remains one modular Go service with API and worker processes; repository boundaries do not imply separate runtime services.
 
-Keep the backend as one Go module and create packages only when the corresponding roadmap capability starts. Phase 6 currently includes project/org/root key rewrap, PostgreSQL dynamic credential leases, and scheduled static-secret replacement requests. Automated checks were developer-reported passing on 2026-12-04; manual rotation/recovery exercises remain open. DEK-compromise re-encryption, additional dynamic providers, and a general outbox/Redis Streams system remain open.
+Keep the backend as one Go module and one modular monolith. The package paths separate shared platform foundations from ANUBIS, HORUS, and OSIRIS ownership; API and worker remain process entry points over those same packages. Create implementation packages as roadmap capabilities start. Phase 6 currently includes project/org/root key rewrap, PostgreSQL dynamic credential leases, and scheduled static-secret replacement requests. Automated checks were developer-reported passing on 2026-12-04; manual rotation/recovery exercises remain open. DEK-compromise re-encryption, additional dynamic providers, and a general outbox/Redis Streams system remain open.
 
 ## Milestones and exit criteria
 

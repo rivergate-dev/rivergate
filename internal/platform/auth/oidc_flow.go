@@ -13,8 +13,8 @@ import (
 	"io"
 	"time"
 
-	"github.com/rivergate-dev/rivergate/internal/cryptography"
-	"github.com/rivergate-dev/rivergate/internal/keyprovider"
+	"github.com/rivergate-dev/rivergate/internal/anubis/encryption"
+	"github.com/rivergate-dev/rivergate/internal/anubis/kms/keyprovider"
 )
 
 const (

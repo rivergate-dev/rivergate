@@ -63,14 +63,14 @@ test-integration:
 	DATABASE_USER=rivergate DATABASE_PASSWORD_FILE=$(CURDIR)/../rivergate-deployment/.dev/secrets/database_password \
 	DATABASE_SSLMODE=disable REDIS_ADDR=127.0.0.1:$(INTEGRATION_REDIS_PORT) \
 	REDIS_PASSWORD_FILE=$(CURDIR)/../rivergate-deployment/.dev/secrets/redis_password \
-	go test -count=1 -p 1 -tags=integration ./internal/platform/integration/... ./internal/identity/...
+	go test -count=1 -p 1 -tags=integration ./internal/platform/integration/... ./internal/platform/auth/...
 
 lint:
 	go vet ./api/... ./cmd/... ./internal/...
 	cd dashboard && npm run lint
 
 build:
-	go build ./cmd/server ./cmd/worker ./cmd/migrate ./cmd/audit-keygen ./cmd/root-keygen ./cmd/root-key-rotate ./cmd/bootstrap-admin ./cmd/recovery-admin
+	go build ./cmd/api ./cmd/worker ./cmd/migrate ./cmd/audit-keygen ./cmd/root-keygen ./cmd/root-key-rotate ./cmd/bootstrap-admin ./cmd/recovery-admin
 	cd dashboard && npm run build
 
 clean:

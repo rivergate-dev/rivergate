@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/rivergate-dev/rivergate/internal/audit"
-	"github.com/rivergate-dev/rivergate/internal/authorization"
-	"github.com/rivergate-dev/rivergate/internal/cryptography"
-	"github.com/rivergate-dev/rivergate/internal/keymanagement"
+	"github.com/rivergate-dev/rivergate/internal/anubis/encryption"
+	"github.com/rivergate-dev/rivergate/internal/anubis/kms"
+	"github.com/rivergate-dev/rivergate/internal/platform/audit"
+	"github.com/rivergate-dev/rivergate/internal/platform/authorization"
 )
 
 type storedVersion struct {

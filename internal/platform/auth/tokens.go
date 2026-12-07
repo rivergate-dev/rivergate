@@ -10,7 +10,7 @@ import (
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/rivergate-dev/rivergate/internal/audit"
+	"github.com/rivergate-dev/rivergate/internal/platform/audit"
 )
 
 const (

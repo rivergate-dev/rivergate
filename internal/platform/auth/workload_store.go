@@ -11,7 +11,8 @@ import (
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/rivergate-dev/rivergate/internal/audit"
+	"github.com/rivergate-dev/rivergate/internal/platform/audit"
+	"github.com/rivergate-dev/rivergate/internal/platform/tenancy"
 )
 
 const (
@@ -43,7 +44,7 @@ type WorkloadMapping struct {
 }
 
 func validateWorkloadCluster(input WorkloadCluster) error {
-	if !tenantIDPattern.MatchString(input.ID) || len(input.Audience) == 0 || len(input.Audience) > 512 ||
+	if !tenancy.ValidIdentifier(input.ID) || len(input.Audience) == 0 || len(input.Audience) > 512 ||
 		strings.IndexFunc(input.Audience, unicode.IsControl) >= 0 {
 		return errors.New("invalid workload cluster configuration")
 	}
@@ -142,7 +143,7 @@ func (s *Store) ListWorkloadClusters(ctx context.Context, actorID, requestID str
 }
 
 func (s *Store) SetWorkloadClusterStatus(ctx context.Context, actorID, clusterID, status, requestID string) error {
-	if actorID == "" || !tenantIDPattern.MatchString(clusterID) || requestID == "" || (status != "active" && status != "disabled") {
+	if actorID == "" || !tenancy.ValidIdentifier(clusterID) || requestID == "" || (status != "active" && status != "disabled") {
 		return errors.New("invalid workload cluster status request")
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
@@ -177,7 +178,7 @@ func (s *Store) SetWorkloadClusterStatus(ctx context.Context, actorID, clusterID
 }
 
 func (s *Store) SaveWorkloadMapping(ctx context.Context, actorID, clusterID, namespace, serviceAccount, uid, requestID string) (WorkloadMapping, error) {
-	if actorID == "" || !tenantIDPattern.MatchString(clusterID) || !dnsSubdomain(namespace) || !dnsSubdomain(serviceAccount) ||
+	if actorID == "" || !tenancy.ValidIdentifier(clusterID) || !dnsSubdomain(namespace) || !dnsSubdomain(serviceAccount) ||
 		len(uid) < 1 || len(uid) > 256 || strings.IndexFunc(uid, unicode.IsControl) >= 0 || requestID == "" {
 		return WorkloadMapping{}, errors.New("invalid workload identity mapping")
 	}
@@ -256,7 +257,7 @@ func dnsSubdomain(value string) bool {
 }
 
 func (s *Store) DisableWorkloadMapping(ctx context.Context, actorID, clusterID, mappingID, requestID string) error {
-	if actorID == "" || !tenantIDPattern.MatchString(clusterID) || !tenantIDPattern.MatchString(mappingID) || requestID == "" {
+	if actorID == "" || !tenancy.ValidIdentifier(clusterID) || !tenancy.ValidIdentifier(mappingID) || requestID == "" {
 		return errors.New("invalid workload mapping status request")
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
@@ -293,7 +294,7 @@ func (s *Store) DisableWorkloadMapping(ctx context.Context, actorID, clusterID, 
 }
 
 func (s *Store) ListWorkloadMappings(ctx context.Context, actorID, clusterID, requestID string) ([]WorkloadMapping, error) {
-	if actorID == "" || !tenantIDPattern.MatchString(clusterID) || requestID == "" {
+	if actorID == "" || !tenancy.ValidIdentifier(clusterID) || requestID == "" {
 		return nil, errors.New("invalid workload mapping listing request")
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
@@ -337,7 +338,7 @@ func (s *Store) ListWorkloadMappings(ctx context.Context, actorID, clusterID, re
 }
 
 func (s *Store) ExchangeWorkloadToken(ctx context.Context, clusterID, jwt, requestID string) (string, time.Time, error) {
-	if !tenantIDPattern.MatchString(clusterID) || requestID == "" {
+	if !tenancy.ValidIdentifier(clusterID) || requestID == "" {
 		return "", time.Time{}, ErrUnauthenticated
 	}
 	var cluster WorkloadCluster

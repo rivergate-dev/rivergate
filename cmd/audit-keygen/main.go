@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/rivergate-dev/rivergate/internal/audit/signing"
+	"github.com/rivergate-dev/rivergate/internal/platform/audit/signing"
 )
 
 func main() {

@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/rivergate-dev/rivergate/internal/cryptography"
+	"github.com/rivergate-dev/rivergate/internal/anubis/encryption"
 )
 
 func TestLocalKeyringRetainsVersionsAndWrapsWithoutExposingRoot(t *testing.T) {

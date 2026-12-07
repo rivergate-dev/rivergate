@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/rivergate-dev/rivergate/internal/audit"
-	"github.com/rivergate-dev/rivergate/internal/cryptography"
-	"github.com/rivergate-dev/rivergate/internal/keyprovider"
+	"github.com/rivergate-dev/rivergate/internal/anubis/encryption"
+	"github.com/rivergate-dev/rivergate/internal/anubis/kms/keyprovider"
+	"github.com/rivergate-dev/rivergate/internal/platform/audit"
 )
 
 const hierarchyRotationBatchSize = 50

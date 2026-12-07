@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/rivergate-dev/rivergate/internal/authorization"
+	"github.com/rivergate-dev/rivergate/internal/platform/authorization"
 	"github.com/rivergate-dev/rivergate/internal/platform/httpx"
 )
 

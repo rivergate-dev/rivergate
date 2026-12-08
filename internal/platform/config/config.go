@@ -23,6 +23,7 @@ const maxConfigFileSize = 1 << 20
 type Config struct {
 	Environment                     string             `json:"environment"`
 	HTTPAddr                        string             `json:"http_addr"`
+	PublicBaseURL                   string             `json:"public_base_url"`
 	DashboardURL                    string             `json:"dashboard_url"`
 	WorkerHealthAddr                string             `json:"worker_health_addr"`
 	MetricsAddr                     string             `json:"metrics_addr"`
@@ -118,6 +119,7 @@ func Load() (Config, error) {
 	cfg := Config{
 		Environment:             "development",
 		HTTPAddr:                ":8080",
+		PublicBaseURL:           "http://127.0.0.1:8080",
 		DashboardURL:            "http://127.0.0.1:5173",
 		WorkerHealthAddr:        ":8081",
 		MetricsAddr:             "127.0.0.1:9464",
@@ -195,6 +197,7 @@ func applyEnvironment(cfg *Config) error {
 	}
 	setString("RIVERGATE_ENV", &cfg.Environment)
 	setString("HTTP_ADDR", &cfg.HTTPAddr)
+	setString("PUBLIC_BASE_URL", &cfg.PublicBaseURL)
 	setString("DASHBOARD_URL", &cfg.DashboardURL)
 	setString("WORKER_HEALTH_ADDR", &cfg.WorkerHealthAddr)
 	setString("METRICS_ADDR", &cfg.MetricsAddr)
@@ -408,6 +411,9 @@ func validate(cfg Config) error {
 	if err := validateDashboardURL(cfg); err != nil {
 		return err
 	}
+	if err := validatePublicBaseURL(cfg); err != nil {
+		return err
+	}
 	if cfg.Database.Port < 1 || cfg.Database.Port > 65535 {
 		return errors.New("DATABASE_PORT must be between 1 and 65535")
 	}
@@ -464,6 +470,24 @@ func validateDashboardURL(cfg Config) error {
 	if err != nil || dashboard.Host == "" || dashboard.User != nil || dashboard.RawQuery != "" || dashboard.Fragment != "" ||
 		(dashboard.Path != "" && dashboard.Path != "/") || !allowedOIDCScheme(dashboard, cfg.Environment) {
 		return errors.New("DASHBOARD_URL must be an absolute HTTP(S) origin; HTTP is limited to loopback in development")
+	}
+	return nil
+}
+
+func validatePublicBaseURL(cfg Config) error {
+	if cfg.PublicBaseURL == "" {
+		if cfg.Environment == "production" {
+			return errors.New("PUBLIC_BASE_URL is required in production for certificate revocation endpoints")
+		}
+		return nil
+	}
+	public, err := url.Parse(cfg.PublicBaseURL)
+	if err != nil || public.Host == "" || public.User != nil || public.RawQuery != "" || public.Fragment != "" ||
+		(public.Path != "" && public.Path != "/") || !allowedOIDCScheme(public, cfg.Environment) {
+		return errors.New("PUBLIC_BASE_URL must be an absolute HTTP(S) origin; HTTP is limited to loopback in development")
+	}
+	if cfg.Environment == "production" && public.Scheme != "https" {
+		return errors.New("production requires HTTPS for PUBLIC_BASE_URL")
 	}
 	return nil
 }

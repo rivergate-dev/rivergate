@@ -6,15 +6,18 @@ type Role string
 type ScopeType string
 
 const (
-	ReadMetadata   Action = "secret.metadata.read"
-	ReadValue      Action = "secret.value.read"
-	WriteSecret    Action = "secret.write"
-	ManagePolicy   Action = "policy.manage"
-	ReadAudit      Action = "audit.read"
-	ManageKeys     Action = "key.manage"
-	UseKeys        Action = "key.use"
-	ManageOrg      Action = "organization.manage"
-	ManageIdentity Action = "identity.manage"
+	ReadMetadata       Action = "secret.metadata.read"
+	ReadValue          Action = "secret.value.read"
+	WriteSecret        Action = "secret.write"
+	ManagePolicy       Action = "policy.manage"
+	ReadAudit          Action = "audit.read"
+	ManageKeys         Action = "key.manage"
+	UseKeys            Action = "key.use"
+	ManageCertificates Action = "certificate.manage"
+	IssueCertificates  Action = "certificate.issue"
+	ReadCertificates   Action = "certificate.read"
+	ManageOrg          Action = "organization.manage"
+	ManageIdentity     Action = "identity.manage"
 )
 
 const (
@@ -25,7 +28,10 @@ const (
 	Auditor      Role = "auditor"
 	Operator     Role = "operator"
 	// KeyUser is a scoped policy role for cryptographic operations only.
-	KeyUser Role = "key_user"
+	KeyUser            Role = "key_user"
+	CertificateManager Role = "certificate_manager"
+	CertificateIssuer  Role = "certificate_issuer"
+	CertificateReader  Role = "certificate_reader"
 	// Machine is an organization-membership marker only. It intentionally grants
 	// no action; machine principals need separate scoped policy bindings.
 	Machine     Role = "machine"
@@ -45,14 +51,22 @@ func Allows(role Role, action Action) bool {
 	switch role {
 	case Owner:
 		return action == ReadMetadata || action == ReadValue || action == WriteSecret ||
-			action == ManagePolicy || action == ReadAudit || action == ManageKeys || action == UseKeys || action == ManageOrg
+			action == ManagePolicy || action == ReadAudit || action == ManageKeys || action == UseKeys || action == ManageOrg ||
+			action == ManageCertificates || action == IssueCertificates || action == ReadCertificates
 	case Admin:
 		return action == ReadMetadata || action == ReadValue || action == WriteSecret ||
-			action == ManagePolicy || action == ReadAudit || action == ManageOrg
+			action == ManagePolicy || action == ReadAudit || action == ManageOrg ||
+			action == ManageCertificates || action == IssueCertificates || action == ReadCertificates
 	case Developer:
 		return action == ReadMetadata || action == WriteSecret
 	case KeyUser:
 		return action == UseKeys
+	case CertificateManager:
+		return action == ManageCertificates || action == IssueCertificates || action == ReadCertificates
+	case CertificateIssuer:
+		return action == IssueCertificates || action == ReadCertificates
+	case CertificateReader:
+		return action == ReadCertificates
 	case SecretReader:
 		return action == ReadMetadata || action == ReadValue
 	case Auditor:

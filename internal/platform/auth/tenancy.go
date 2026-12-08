@@ -202,7 +202,8 @@ func (s *Store) Authorize(ctx context.Context, principalID, organizationID strin
 	if err := s.pool.QueryRow(ctx, `SELECT identity_type FROM identities WHERE principal_id=$1 AND status='active'`, principalID).Scan(&identityType); err != nil {
 		return false, errors.New("read authorization principal")
 	}
-	if identityType == "machine" && action != authorization.ReadMetadata && action != authorization.ReadValue {
+	if identityType == "machine" && action != authorization.ReadMetadata && action != authorization.ReadValue &&
+		action != authorization.IssueCertificates {
 		return false, nil
 	}
 	return authorizeUsing(ctx, s.pool, principalID, organizationID, scope, scopeID, action)
@@ -383,5 +384,7 @@ func validTenantRole(role authorization.Role) bool {
 }
 
 func validPolicyRole(role authorization.Role) bool {
-	return role == authorization.KeyUser || (validTenantRole(role) && role != authorization.Machine)
+	return role == authorization.KeyUser || role == authorization.CertificateManager ||
+		role == authorization.CertificateIssuer || role == authorization.CertificateReader ||
+		(validTenantRole(role) && role != authorization.Machine)
 }

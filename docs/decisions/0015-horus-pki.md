@@ -1,39 +1,33 @@
 # ADR-0015: HORUS PKI and certificate lifecycle
 
-- **Status:** Product scope approved by owner on 2026-12-06; implementation/security contract proposed
+- **Status:** Accepted first-version contract; implementation present, operational review pending
 - **Date:** 2026-12-06
 
 ## Context
 
-HORUS is an approved Rivergate capability for PKI and certificate lifecycle management. It must cover certificate authorities, issuance, renewal, revocation, internal TLS, ACME/Let's Encrypt integration, and Kubernetes certificate automation. A CA signing key can issue credentials that are trusted by every relying party in its scope; treating it like an ordinary ANUBIS secret would not provide appropriate custody, policy or recovery controls.
+HORUS owns CA policy, certificate lifecycle and public certificate inventory. ANUBIS owns protected cryptographic operations. A CA private key must not be returned to HORUS as an ordinary secret value.
 
-## Product boundary
+## Accepted contract
 
-- HORUS manages customer private CA hierarchies, internal TLS certificates and certificates issued under those CAs.
-- HORUS includes an ACME client integration for eligible public certificates from external ACME providers such as Let's Encrypt. Rivergate does not operate a public Web PKI CA.
-- Kubernetes certificate delivery and renewal use an explicit controller/agent integration. Cluster API credentials and private key material are not stored in a Rivergate database or placed in CRD status.
-- Certificate policy, CA lifecycle, private-key custody and issuance audit are separate from ANUBIS secret-value access and OSIRIS operational telemetry.
+1. HORUS calls ANUBIS through purpose-limited signing operations such as `SignCertificate(ca_key_reference, csr, signing_policy)`. ANUBIS authorizes the operation, loads the encrypted software key internally and returns only a signed public object. PostgreSQL stores certificate DER and opaque key references, never CA private keys.
+2. The first CA key provider generates P-256 keys inside ANUBIS. ANUBIS encrypts each PKCS#8 key with a random AES-GCM DEK and wraps that DEK with the active project key. Project-key rotation rewraps these DEKs without re-encrypting the private key. Keys can be disabled or destroyed. Root and intermediate private keys remain online in the API process's software-backed custody boundary; this is not an offline-root or HSM deployment.
+3. HORUS applies CA-specific DNS suffix, IP CIDR, email domain, EKU and maximum-validity policy. CSR signatures and SANs are validated before ANUBIS signs. Issuer policy is inherited by subordinate CAs and cannot be widened.
+4. Issued certificates, CA hierarchy, lifecycle state, provenance, serial, SAN summary, owner and expiry are persisted as public metadata. Renewal creates a replacement and marks the prior record superseded. Explicit revocation updates inventory, invalidates the cached CRL, and is reflected in CRL/OCSP responses for Rivergate-managed CAs.
+5. ACME account keys are generated and used inside ANUBIS. The first adapter allows only Let's Encrypt production and staging directory URLs and Cloudflare DNS-01. DNS tokens are referenced from ANUBIS secrets and read only for the authorized issuance operation. Issued chains are validated and stored. ACME revocation uses the account key.
+6. The Kubernetes Operator generates the leaf key and CSR in the cluster, then stores the key and certificate chain only in a namespaced Kubernetes TLS Secret. HORUS API responses and CRD status contain no leaf private key. Workload identities may issue certificates under their scoped project policy.
+7. External CA public certificates can be imported into HORUS inventory. External CA signing APIs, arbitrary ACME directories, DNS providers beyond Cloudflare, hardware-backed CA keys and dashboard certificate workflows are not part of this first implementation.
 
-## Proposed security contract
+## Consequences and rollout requirements
 
-1. Root CA creation and use require a separately protected signing key provider. The root should be offline or used only for tightly controlled hierarchy operations. Intermediate signing keys must not be stored as plaintext in PostgreSQL, Redis, logs, container images or backups. An encrypted software key can be considered for development only; production custody requirements remain an implementation gate.
-2. Expose cryptographic operations through a narrow signing interface. Do not add a generic API that returns CA private-key bytes. Evaluate HSM/KMS-backed providers and define supported key algorithms, backup and restore before selecting a certificate profile.
-3. Treat a CSR as a request, not an authorization. Apply an issuer-specific policy to subject/SANs, key usage, extended key usage, validity period, algorithms, enrollment identity and approval requirements. Default-deny names and usages not explicitly granted.
-4. Record issuance, renewal, revocation, issuer changes, trust distribution and policy changes in a durable, append-only audit trail. Include certificate serial/issuer identifiers and outcomes, never private keys or secret challenge material.
-5. Define revocation publication and relying-party behavior before enabling issuance. Choose and operate CRL, OCSP, short-lived certificates, or an explicit combination; define freshness, availability, retention and incident response. Use a standards-conformant X.509 profile such as the applicable [RFC 5280](https://www.rfc-editor.org/info/rfc5280/) profile.
-6. For external ACME, restrict directory endpoints and challenge integrations, protect ACME account keys, validate callback/network destinations, and use the protocol's account/order/challenge/revocation lifecycle as specified in [RFC 8555](https://www.rfc-editor.org/info/rfc8555/). ACME automation must not permit arbitrary outbound requests or silently bypass domain-ownership validation.
-7. Maintain a certificate inventory with issuer, serial, subject/SAN summary, owner, purpose, issue/expiry/revocation state and provenance. Avoid storing private keys or sensitive CSR extensions in inventory records.
+- Deploy the forward-only HORUS migration before running the new API or Operator. Use the normal Rivergate migration job; API startup does not alter the schema.
+- Treat the local root-key provider and database backups as part of CA key recovery. Protect the root key file and project key hierarchy according to the ANUBIS operations guides. Loss of the wrapping hierarchy makes software-backed CA keys unusable.
+- Keep production CA issuance behind project policy and certificate-specific roles. Review `certificate_manager`, `certificate_issuer` and `certificate_reader` bindings before enabling machine issuance.
+- Configure Cloudflare API tokens as ANUBIS `api_key` secrets with least-privilege DNS edit access for the intended zone. HORUS currently contacts Cloudflare and the configured Let's Encrypt directory directly from the API service; egress policy must permit those endpoints and DNS propagation checks.
+- Root CA operations are online in v1. Operators needing an offline root must create and operate a separately controlled CA and import its public certificate; HORUS cannot use an external private CA signing API yet.
+- Live CA hierarchy, revocation, ACME staging/production, Cloudflare, Kubernetes renewal, backup/restore and incident-recovery exercises remain necessary before production sign-off. Automated tests were not run for this implementation change.
 
-## Open decisions before implementation
+## References
 
-- Root/offline workflow and recovery model; approved signing backends and algorithms.
-- Private CA hierarchy constraints, certificate profiles, serial generation and tenant isolation.
-- Revocation publication model (CRL/OCSP/short-lived) and availability guarantees.
-- Issuance approval policy, workload identity integration and certificate ownership model.
-- ACME account ownership, allowed providers, challenge adapters, DNS credentials and outbound network policy.
-- Kubernetes controller boundary, CSR approval behavior, key generation location and delivery/revocation lifecycle.
-- HA, backup, restore, CA rollover and compromise/recovery runbooks.
-
-## Consequences
-
-HORUS is in Rivergate's approved product scope, but issuance is not ready to implement from product bullets alone. The trust/key custody, certificate profile, revocation, ACME egress and recovery choices must be reviewed before creating the API, schema, controller or dashboard. References: [RFC 5280](https://www.rfc-editor.org/info/rfc5280/) and [RFC 8555](https://www.rfc-editor.org/info/rfc8555/).
+- [RFC 5280: Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280/)
+- [RFC 6960: Online Certificate Status Protocol](https://www.rfc-editor.org/rfc/rfc6960/)
+- [RFC 8555: Automatic Certificate Management Environment](https://www.rfc-editor.org/rfc/rfc8555/)

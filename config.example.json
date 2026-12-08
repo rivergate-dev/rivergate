@@ -1,6 +1,7 @@
 {
   "environment": "development",
   "http_addr": ":8080",
+  "public_base_url": "http://127.0.0.1:8080",
   "dashboard_url": "http://127.0.0.1:5173",
   "worker_health_addr": ":8081",
   "metrics_addr": "127.0.0.1:9464",

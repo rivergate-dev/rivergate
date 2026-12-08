@@ -19,6 +19,7 @@ tags:
   - name: Secrets
   - name: KMS
   - name: Dynamic Credentials
+  - name: HORUS Certificates
   - name: Observability
 security:
   - BearerToken: []
@@ -1036,6 +1037,308 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/certificate-authorities:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+    get:
+      tags: [HORUS Certificates]
+      operationId: listCertificateAuthorities
+      responses:
+        '200': { $ref: '#/components/responses/Items' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    post:
+      tags: [HORUS Certificates]
+      operationId: createRootCertificateAuthority
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody: { $ref: '#/components/requestBodies/HORUSCAInput' }
+      responses:
+        '201': { description: Created root CA with public certificate and opaque key reference omitted }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/certificate-authorities/external:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+    post:
+      tags: [HORUS Certificates]
+      operationId: importExternalCertificateAuthority
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HORUSExternalCAInput' }
+      responses:
+        '201': { description: Imported external CA public certificate; no signing key is stored }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/certificate-authorities/{ca}/intermediates:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - { name: ca, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [HORUS Certificates]
+      operationId: createIntermediateCertificateAuthority
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody: { $ref: '#/components/requestBodies/HORUSCAInput' }
+      responses:
+        '201': { description: Created subordinate CA; key reference is not returned }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/certificate-authorities/{ca}/status:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - { name: ca, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [HORUS Certificates]
+      operationId: setCertificateAuthorityStatus
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, required: [status], properties: { status: { type: string, enum: [active, disabled] } } }
+      responses:
+        '204': { description: CA status updated }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/certificate-authorities/{ca}/destroy:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - { name: ca, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [HORUS Certificates]
+      operationId: destroyCertificateAuthorityKey
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      responses:
+        '204': { description: Encrypted CA private key destroyed; public certificate inventory retained }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/certificates:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+    get:
+      tags: [HORUS Certificates]
+      operationId: listCertificates
+      responses:
+        '200': { $ref: '#/components/responses/Items' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/certificates/{certificate}:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - { name: certificate, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [HORUS Certificates]
+      operationId: getCertificate
+      responses:
+        '200': { description: Public X.509 certificate and lifecycle metadata }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/certificate-authorities/{ca}/certificates:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - { name: ca, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [HORUS Certificates]
+      operationId: issueCertificate
+      description: Workload identities may call this operation with certificate.issue permission; CA private keys are never returned.
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HORUSIssueInput' }
+      responses:
+        '201': { description: Issued public certificate after ANUBIS signing and durable audit }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/acme/accounts:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+    get:
+      tags: [HORUS Certificates]
+      operationId: listACMEAccounts
+      responses:
+        '200': { $ref: '#/components/responses/Items' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    post:
+      tags: [HORUS Certificates]
+      operationId: createACMEAccount
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HORUSACMEAccountInput' }
+      responses:
+        '201': { description: ACME account registered with an ANUBIS protected account key }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/dns-providers:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+    get:
+      tags: [HORUS Certificates]
+      operationId: listDNSProviders
+      responses:
+        '200': { $ref: '#/components/responses/Items' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/dns-providers/cloudflare:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+    post:
+      tags: [HORUS Certificates]
+      operationId: configureCloudflareDNSProvider
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HORUSCloudflareDNSInput' }
+      responses:
+        '201': { description: DNS provider configured using a reference to an ANUBIS secret }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/acme/accounts/{account}/dns-providers/{provider}/certificates:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - { name: account, in: path, required: true, schema: { type: string, pattern: '^[a-f0-9]{32}$' } }
+      - { name: provider, in: path, required: true, schema: { type: string, pattern: '^[a-f0-9]{32}$' } }
+    post:
+      tags: [HORUS Certificates]
+      operationId: issueACMECertificate
+      description: DNS-01 issuance is currently supported through Cloudflare; its API token remains an ANUBIS secret.
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody: { $ref: '#/components/requestBodies/HORUSIssueInput' }
+      responses:
+        '201': { description: Issued and verified ACME certificate chain }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/acme/accounts/{account}/dns-providers/{provider}/certificates/{certificate}/renew:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - { name: account, in: path, required: true, schema: { type: string, pattern: '^[a-f0-9]{32}$' } }
+      - { name: provider, in: path, required: true, schema: { type: string, pattern: '^[a-f0-9]{32}$' } }
+      - { name: certificate, in: path, required: true, schema: { type: string, pattern: '^[a-f0-9]{32}$' } }
+    post:
+      tags: [HORUS Certificates]
+      operationId: renewACMECertificate
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody: { $ref: '#/components/requestBodies/HORUSIssueInput' }
+      responses:
+        '201': { description: Replacement ACME certificate issued and old certificate marked superseded }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/certificates/{certificate}/renew:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - { name: certificate, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [HORUS Certificates]
+      operationId: renewCertificate
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody: { $ref: '#/components/requestBodies/HORUSIssueInput' }
+      responses:
+        '201': { description: Replacement certificate issued; the prior certificate is marked superseded }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/certificates/{certificate}/revoke:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - { name: certificate, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [HORUS Certificates]
+      operationId: revokeCertificate
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, required: [reason_code], properties: { reason_code: { type: integer, minimum: 0, maximum: 10, not: { const: 7 } } } }
+      responses:
+        '204': { description: Certificate revoked and cached CRL invalidated }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/public/certificate-authorities/{ca}/certificate:
+    get:
+      tags: [HORUS Certificates]
+      operationId: getPublicCACertificate
+      security: []
+      parameters: [{ name: ca, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: PEM encoded public CA certificate, content: { application/x-pem-file: { schema: { type: string } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/public/certificate-authorities/{ca}/crl:
+    get:
+      tags: [HORUS Certificates]
+      operationId: getCertificateRevocationList
+      security: []
+      parameters: [{ name: ca, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: DER encoded X.509 CRL, content: { application/pkix-crl: { schema: { type: string, format: binary } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/public/certificate-authorities/{ca}/ocsp:
+    post:
+      tags: [HORUS Certificates]
+      operationId: checkCertificateOCSPStatus
+      security: []
+      parameters: [{ name: ca, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/ocsp-request: { schema: { type: string, format: binary } }
+      responses:
+        '200': { description: DER encoded OCSP response, content: { application/ocsp-response: { schema: { type: string, format: binary } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/organizations/{organization}/projects:
     parameters: [{ $ref: '#/components/parameters/Organization' }]
     get:
@@ -1371,7 +1674,112 @@ components:
             type: object
             properties:
               duration_seconds: { type: integer, minimum: 0, maximum: 86400, default: 3600, description: Zero or omission uses the one-hour default; minimum nonzero duration is 60 seconds. }
+    HORUSCAInput:
+      required: true
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/HORUSCAInput' }
+    HORUSIssueInput:
+      required: true
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/HORUSIssueInput' }
   schemas:
+    HORUSPolicy:
+      type: object
+      additionalProperties: false
+      required: [max_validity_days, allowed_dns, allowed_eku]
+      properties:
+        max_validity_days: { type: integer, minimum: 1, maximum: 397 }
+        allowed_dns: { type: array, items: { type: string, format: hostname } }
+        allowed_ip_cidrs: { type: array, items: { type: string, format: cidr } }
+        allowed_email_domains: { type: array, items: { type: string, format: hostname } }
+        allow_ip: { type: boolean, default: false }
+        allow_email: { type: boolean, default: false }
+        allowed_eku: { type: array, minItems: 1, items: { type: string, enum: [server_auth, client_auth, code_signing, email_protection] } }
+        required_eku: { type: array, items: { type: string, enum: [server_auth, client_auth, code_signing, email_protection] } }
+    HORUSCAInput:
+      type: object
+      additionalProperties: false
+      required: [name, common_name, validity_days, policy]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128 }
+        common_name: { type: string, minLength: 1, maxLength: 255 }
+        validity_days: { type: integer, minimum: 1, maximum: 3650 }
+        path_length: { type: [integer, 'null'], minimum: 0, maximum: 8 }
+        policy: { $ref: '#/components/schemas/HORUSPolicy' }
+    HORUSExternalCAInput:
+      type: object
+      additionalProperties: false
+      required: [name, certificate_pem]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128 }
+        certificate_pem: { type: string, maxLength: 98304, writeOnly: true }
+    HORUSIssueInput:
+      type: object
+      additionalProperties: false
+      required: [csr_pem, purpose]
+      properties:
+        csr_pem: { type: string, maxLength: 98304, description: PEM CSR. The CSR private key remains with the caller. }
+        purpose: { type: string, enum: [server_auth, client_auth, code_signing, email_protection] }
+    HORUSACMEAccountInput:
+      type: object
+      additionalProperties: false
+      required: [directory_url, contact_email, agree_to_terms]
+      properties:
+        directory_url: { type: string, enum: ["https://acme-v02.api.letsencrypt.org/directory", "https://acme-staging-v02.api.letsencrypt.org/directory"] }
+        contact_email: { type: string, format: email, maxLength: 320 }
+        agree_to_terms: { type: boolean, const: true }
+    HORUSCloudflareDNSInput:
+      type: object
+      additionalProperties: false
+      required: [name, environment_id, secret_id, zone_id, zone_name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128 }
+        environment_id: { type: string }
+        secret_id: { type: string }
+        zone_id: { type: string, minLength: 1, maxLength: 128 }
+        zone_name: { type: string, format: hostname }
+    HORUSCertificateAuthority:
+      type: object
+      required: [id, organization_id, project_id, name, type, certificate_pem, policy, status, created_at]
+      properties:
+        id: { type: string }
+        organization_id: { type: string }
+        project_id: { type: string }
+        parent_ca_id: { type: string }
+        name: { type: string }
+        type: { type: string, enum: [root, intermediate, external] }
+        certificate_pem: { type: string }
+        certificate_chain_pem: { type: string, description: PEM certificates ordered from this CA certificate through its parent chain. }
+        path_length: { type: integer, minimum: 0 }
+        policy: { $ref: '#/components/schemas/HORUSPolicy' }
+        status: { type: string, enum: [active, disabled, revoked, destroyed] }
+        created_at: { type: string, format: date-time }
+    HORUSCertificate:
+      type: object
+      required: [id, organization_id, project_id, ca_id, serial_number, certificate_pem, subject, purpose, status, not_before, not_after]
+      properties:
+        id: { type: string }
+        organization_id: { type: string }
+        project_id: { type: string }
+        ca_id: { type: string }
+        serial_number: { type: string }
+        certificate_pem: { type: string }
+        certificate_chain_pem: { type: string, description: PEM certificates ordered from the issued certificate through its issuer chain. }
+        subject: { type: object }
+        dns_names: { type: array, items: { type: string } }
+        ip_addresses: { type: array, items: { type: string } }
+        email_addresses: { type: array, items: { type: string } }
+        purpose: { type: string }
+        owner_principal_id: { type: string }
+        status: { type: string, enum: [active, revoked, expired, superseded] }
+        not_before: { type: string, format: date-time }
+        not_after: { type: string, format: date-time }
+        revoked_at: { type: string, format: date-time }
+        revocation_reason: { type: integer }
+        supersedes_certificate_id: { type: string }
+        created_at: { type: string, format: date-time }
     CreateKMSKeyRequest:
       type: object
       required: [name]

@@ -9,12 +9,14 @@
 - `internal/platform/`: shared auth, tenancy, authorization, audit, database, cache, migrations, HTTP and logging foundations.
 - `internal/anubis/`: ANUBIS secrets, encryption, KMS/key providers and dynamic credential packages.
 - `internal/osiris/`: OSIRIS platform observability; backup and recovery packages are planned.
-- `internal/horus/`: HORUS package boundaries are in design; certificate services are not implemented.
+- `internal/horus/`: CA policy, issuance, inventory, renewal, revocation, CRL/OCSP, ACME and DNS-01 lifecycle; CA key operations are delegated to ANUBIS signing.
 - `internal/platform/migrations/sql`: ordered, embedded PostgreSQL migrations.
 - `dashboard/`: Rivergate's authenticated product dashboard (React, TypeScript and Vite). It is part of this application repo and is not the public rivergate.dev website.
 - `docs/architecture`, `docs/decisions`: system design and accepted ADRs.
 - `docs/product-roadmap.md`: ANUBIS, HORUS and OSIRIS scope, phase status and roadmap boundaries.
 - `docs/operations`: application, security, and feature-specific operational guidance.
+
+HORUS's first implementation and current limits are documented in the [PKI operations guide](docs/operations/horus-pki.md) and [ADR-0015](docs/decisions/0015-horus-pki.md). It uses ANUBIS-encrypted software-backed P-256 signing keys, supports Let's Encrypt through Cloudflare DNS-01, imports external CA public certificates, and automates Kubernetes TLS Secret renewal through the sibling Operator. External CA signing protocols, hardware key providers, dashboard workflows, and DNS providers beyond Cloudflare are not implemented.
 
 The project modules are split into sibling repositories: [`rivergate-cli`](../rivergate-cli), [`rivergate-sdk-go`](../rivergate-sdk-go), [`rivergate-operator`](../rivergate-operator), [`rivergate-helm`](../rivergate-helm), and [`rivergate-deployment`](../rivergate-deployment). [`rivergate-website`](../rivergate-website) is reserved for the public rivergate.dev site. The CLI and Operator use the sibling SDK checkout through local module replacements.
 

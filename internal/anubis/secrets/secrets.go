@@ -302,23 +302,34 @@ func (s *Service) ListVersions(ctx context.Context, principalID, orgID, projectI
 }
 
 func (s *Service) ReadVersion(ctx context.Context, principalID, orgID, projectID, environmentID, secretID string, versionNumber int, requestID string) (string, error) {
-	if err := s.authorize(ctx, principalID, orgID, authorization.Secret, secretID, authorization.ReadValue, "secret.read"); err != nil {
+	plaintext, err := s.ReadVersionBytes(ctx, principalID, orgID, projectID, environmentID, secretID, versionNumber, requestID)
+	if err != nil {
 		return "", err
 	}
+	defer clear(plaintext)
+	return string(plaintext), nil
+}
+
+// ReadVersionBytes is for trusted in-process consumers that must minimize the
+// lifetime of decrypted secret material. HTTP handlers should use ReadVersion.
+func (s *Service) ReadVersionBytes(ctx context.Context, principalID, orgID, projectID, environmentID, secretID string, versionNumber int, requestID string) ([]byte, error) {
+	if err := s.authorize(ctx, principalID, orgID, authorization.Secret, secretID, authorization.ReadValue, "secret.read"); err != nil {
+		return nil, err
+	}
 	if err := s.validateEnvironment(ctx, orgID, projectID, environmentID); err != nil {
-		return "", err
+		return nil, err
 	}
 	stored, err := s.loadVersion(ctx, orgID, projectID, environmentID, secretID, versionNumber)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	auditService, err := audit.NewService(s.audit)
 	if err != nil {
-		return "", ErrUnavailable
+		return nil, ErrUnavailable
 	}
 	actorType, err := s.identities.PrincipalAuditActorType(ctx, principalID)
 	if err != nil {
-		return "", ErrUnavailable
+		return nil, ErrUnavailable
 	}
 	var plaintext []byte
 	plaintext, err = auditService.ReadSecret(ctx, audit.Event{
@@ -339,10 +350,9 @@ func (s *Service) ReadVersion(ctx context.Context, principalID, orgID, projectID
 		return value, nil
 	})
 	if err != nil {
-		return "", ErrUnavailable
+		return nil, ErrUnavailable
 	}
-	defer clear(plaintext)
-	return string(plaintext), nil
+	return plaintext, nil
 }
 
 func (s *Service) DeleteSecret(ctx context.Context, principalID, orgID, projectID, environmentID, secretID, requestID string) error {

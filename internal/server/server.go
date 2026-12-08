@@ -7,12 +7,13 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/rivergate-dev/rivergate/api"
 	"github.com/rivergate-dev/rivergate/internal/anubis/secrets"
+	"github.com/rivergate-dev/rivergate/internal/horus"
 	"github.com/rivergate-dev/rivergate/internal/osiris/observability"
 	"github.com/rivergate-dev/rivergate/internal/platform/auth"
 	"github.com/rivergate-dev/rivergate/internal/platform/httpx"
 )
 
-func NewHandler(logger *slog.Logger, database, redis httpx.Dependency, auth *identity.AuthHandler, secretAPI *secrets.Handler, telemetry *observability.Telemetry, workerHealthURL string) http.Handler {
+func NewHandler(logger *slog.Logger, database, redis httpx.Dependency, auth *identity.AuthHandler, secretAPI *secrets.Handler, horusAPI *horus.Handler, telemetry *observability.Telemetry, workerHealthURL string) http.Handler {
 	r := chi.NewRouter()
 	r.Use(httpx.RequestID)
 	if telemetry != nil {
@@ -29,6 +30,9 @@ func NewHandler(logger *slog.Logger, database, redis httpx.Dependency, auth *ide
 	}
 	if secretAPI != nil {
 		secretAPI.Register(r)
+	}
+	if horusAPI != nil {
+		horusAPI.Register(r)
 	}
 	r.NotFound(func(w http.ResponseWriter, req *http.Request) {
 		httpx.WriteError(w, req, http.StatusNotFound, "not_found", "route not found")

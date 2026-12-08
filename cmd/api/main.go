@@ -14,6 +14,8 @@ import (
 	"github.com/rivergate-dev/rivergate/internal/anubis/kms"
 	"github.com/rivergate-dev/rivergate/internal/anubis/kms/keyprovider"
 	"github.com/rivergate-dev/rivergate/internal/anubis/secrets"
+	"github.com/rivergate-dev/rivergate/internal/anubis/signing"
+	"github.com/rivergate-dev/rivergate/internal/horus"
 	"github.com/rivergate-dev/rivergate/internal/osiris/observability"
 	"github.com/rivergate-dev/rivergate/internal/platform/audit"
 	"github.com/rivergate-dev/rivergate/internal/platform/auth"
@@ -89,6 +91,10 @@ func run() error {
 	if err := keyService.EnsureRootKeyState(ctx); err != nil {
 		return errors.New("validate configured root key")
 	}
+	signingService, err := signing.NewService(db, keyService, auditStore, identityStore)
+	if err != nil {
+		return errors.New("configure ANUBIS signing service")
+	}
 	auth, err := identity.NewAuthHandler(ctx, cfg, db, cache, rootKeys)
 	if err != nil {
 		return errors.New("configure human authentication")
@@ -104,14 +110,22 @@ func run() error {
 	if err != nil {
 		return errors.New("configure secret service")
 	}
+	horusService, err := horus.NewService(db, identityStore, signingService, auditStore, secretService, cfg.PublicBaseURL)
+	if err != nil {
+		return errors.New("configure HORUS certificate service")
+	}
 	secretAPI, err := secrets.NewHandler(secretService, identityStore)
 	if err != nil {
 		return errors.New("configure secret API")
 	}
+	horusAPI, err := horus.NewHandler(horusService, identityStore)
+	if err != nil {
+		return errors.New("configure HORUS API")
+	}
 
 	httpServer := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           server.NewHandler(logger, db, cache, auth, secretAPI, telemetry, cfg.WorkerHealthURL),
+		Handler:           server.NewHandler(logger, db, cache, auth, secretAPI, horusAPI, telemetry, cfg.WorkerHealthURL),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout.Std(),
 		ReadTimeout:       cfg.ReadTimeout.Std(),
 		WriteTimeout:      cfg.WriteTimeout.Std(),

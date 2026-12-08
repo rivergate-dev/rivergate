@@ -120,7 +120,8 @@ func (s *Service) StartProjectKeyRotation(ctx context.Context, organizationID, p
 	}
 	if err := tx.QueryRow(ctx, `SELECT
 		(SELECT count(*) FROM secret_versions WHERE organization_id=$1 AND project_id=$2 AND project_key_id=$3 AND project_key_version=$4) +
-		(SELECT count(*) FROM anubis_kms_key_versions WHERE organization_id=$1 AND project_id=$2 AND project_key_id=$3 AND project_key_version=$4 AND status<>'destroyed')`,
+		(SELECT count(*) FROM anubis_kms_key_versions WHERE organization_id=$1 AND project_id=$2 AND project_key_id=$3 AND project_key_version=$4 AND status<>'destroyed') +
+		(SELECT count(*) FROM anubis_certificate_signing_keys WHERE organization_id=$1 AND project_id=$2 AND project_key_id=$3 AND project_key_version=$4 AND status<>'destroyed')`,
 		organizationID, projectID, oldKey.Reference.ID, oldKey.Reference.Version).Scan(&job.Total); err != nil {
 		return RotationJob{}, errors.New("count project key rotation records")
 	}
@@ -192,11 +193,11 @@ func (s *Service) processProjectKeyRotationBatch(ctx context.Context, organizati
 	}
 	defer rollbackOnError(tx, &resultErr)
 	var job RotationJob
-	var cursorEnvironment, cursorSecret, cursorKind, cursorKMSKeyID, requestID string
-	var cursorVersion, cursorKMSVersion int
+	var cursorEnvironment, cursorSecret, cursorKind, cursorKMSKeyID, cursorCertificateKeyID, requestID string
+	var cursorVersion, cursorKMSVersion, cursorCertificateKeyVersion int
 	query := `SELECT job_id, organization_id, project_id, from_key_id, from_key_version,
 		to_key_id, to_key_version, cursor_kind, cursor_environment_id, cursor_secret_id, cursor_version_number,
-		cursor_kms_key_id, cursor_kms_version,
+		cursor_kms_key_id, cursor_kms_version,cursor_certificate_key_id,cursor_certificate_key_version,
 		processed_count, total_count, request_id
 		FROM project_key_rotation_jobs WHERE status='running'`
 	args := []any{}
@@ -208,7 +209,7 @@ func (s *Service) processProjectKeyRotationBatch(ctx context.Context, organizati
 	err = tx.QueryRow(ctx, query, args...).Scan(
 		&job.ID, &job.OrganizationID, &job.ProjectID, &job.FromKeyID, &job.FromKeyVersion,
 		&job.ToKeyID, &job.ToKeyVersion, &cursorKind, &cursorEnvironment, &cursorSecret, &cursorVersion,
-		&cursorKMSKeyID, &cursorKMSVersion,
+		&cursorKMSKeyID, &cursorKMSVersion, &cursorCertificateKeyID, &cursorCertificateKeyVersion,
 		&job.Processed, &job.Total, &requestID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if err := tx.Commit(ctx); err != nil {
@@ -372,13 +373,85 @@ func (s *Service) processProjectKeyRotationBatch(ctx context.Context, organizati
 		job.OrganizationID, job.ProjectID, job.FromKeyID, job.FromKeyVersion).Scan(&remainingKMS); err != nil {
 		return true, errors.New("verify project KMS key rotation progress")
 	}
-	remaining = remainingSecrets + remainingKMS
+	if cursorKind == "kms" && remainingKMS == 0 {
+		cursorKind, cursorCertificateKeyID, cursorCertificateKeyVersion = "certificate_keys", "", 0
+	}
+	certificateProcessedCount := 0
+	if cursorKind == "certificate_keys" && len(items)+kmsProcessedCount < projectKeyRotationBatchSize {
+		limit := projectKeyRotationBatchSize - len(items) - kmsProcessedCount
+		rows, err := tx.Query(ctx, `SELECT key_id,key_version,wrapped_dek FROM anubis_certificate_signing_keys
+			WHERE organization_id=$1 AND project_id=$2 AND project_key_id=$3 AND project_key_version=$4
+			AND status<>'destroyed' AND (key_id,key_version)>($5,$6)
+			ORDER BY key_id,key_version LIMIT $7 FOR UPDATE`, job.OrganizationID, job.ProjectID,
+			job.FromKeyID, job.FromKeyVersion, cursorCertificateKeyID, cursorCertificateKeyVersion, limit)
+		if err != nil {
+			return true, errors.New("select certificate signing key rotation records")
+		}
+		type wrappedCertificateDEK struct {
+			keyID   string
+			version uint32
+			wrapped []byte
+		}
+		certificateItems := make([]wrappedCertificateDEK, 0, limit)
+		for rows.Next() {
+			var item wrappedCertificateDEK
+			if err := rows.Scan(&item.keyID, &item.version, &item.wrapped); err != nil {
+				rows.Close()
+				return true, errors.New("read certificate signing key rotation records")
+			}
+			item.wrapped = append([]byte(nil), item.wrapped...)
+			certificateItems = append(certificateItems, item)
+		}
+		rowsErr := rows.Err()
+		rows.Close()
+		if rowsErr != nil {
+			return true, errors.New("read certificate signing key rotation records")
+		}
+		for _, item := range certificateItems {
+			oldContext := cryptography.KeyWrapContext{OrganizationID: job.OrganizationID, ProjectID: job.ProjectID,
+				ParentKeyID: job.FromKeyID, ParentKeyVersion: job.FromKeyVersion,
+				ChildKeyID: item.keyID, ChildKeyVersion: item.version, Purpose: "horus-ca-key-dek"}
+			dek, err := cryptography.UnwrapKey(oldKey, item.wrapped, oldContext)
+			clear(item.wrapped)
+			if err != nil || len(dek) != cryptography.AES256KeySize {
+				clear(dek)
+				return true, ErrKeyUnavailable
+			}
+			newContext := oldContext
+			newContext.ParentKeyID, newContext.ParentKeyVersion = job.ToKeyID, job.ToKeyVersion
+			wrapped, err := cryptography.WrapKey(newKey, dek, newContext)
+			clear(dek)
+			if err != nil {
+				return true, errors.New("rewrap certificate signing key DEK")
+			}
+			command, err := tx.Exec(ctx, `UPDATE anubis_certificate_signing_keys
+				SET project_key_id=$1,project_key_version=$2,wrapped_dek=$3
+				WHERE key_id=$4 AND key_version=$5 AND project_key_id=$6 AND project_key_version=$7`,
+				job.ToKeyID, job.ToKeyVersion, wrapped, item.keyID, item.version, job.FromKeyID, job.FromKeyVersion)
+			clear(wrapped)
+			if err != nil || command.RowsAffected() != 1 {
+				return true, errors.New("persist rewrapped certificate signing key DEK")
+			}
+			cursorCertificateKeyID, cursorCertificateKeyVersion = item.keyID, int(item.version)
+		}
+		certificateProcessedCount = len(certificateItems)
+	}
+	var remainingCertificates int64
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM anubis_certificate_signing_keys WHERE organization_id=$1
+		AND project_id=$2 AND project_key_id=$3 AND project_key_version=$4 AND status<>'destroyed'`,
+		job.OrganizationID, job.ProjectID, job.FromKeyID, job.FromKeyVersion).Scan(&remainingCertificates); err != nil {
+		return true, errors.New("verify certificate signing key rotation progress")
+	}
+	remaining = remainingSecrets + remainingKMS + remainingCertificates
 	if remaining > job.Total {
 		return true, errors.New("project key rotation remaining count exceeds its starting total")
 	}
 	completed := remaining == 0
 	if cursorKind == "kms" && kmsProcessedCount == 0 && remainingKMS > 0 {
 		cursorKMSKeyID, cursorKMSVersion = "", 0
+	}
+	if cursorKind == "certificate_keys" && certificateProcessedCount == 0 && remainingCertificates > 0 {
+		cursorCertificateKeyID, cursorCertificateKeyVersion = "", 0
 	}
 	processed := job.Total - remaining
 	job.Status = "running"
@@ -391,9 +464,9 @@ func (s *Service) processProjectKeyRotationBatch(ctx context.Context, organizati
 	}
 	if _, err := tx.Exec(ctx, `UPDATE project_key_rotation_jobs SET status=$1,cursor_kind=$2,cursor_environment_id=$3,
 		cursor_secret_id=$4,cursor_version_number=$5,cursor_kms_key_id=$6,cursor_kms_version=$7,
-		processed_count=$8,updated_at=now(),completed_at=$9 WHERE job_id=$10`,
+		cursor_certificate_key_id=$8,cursor_certificate_key_version=$9,processed_count=$10,updated_at=now(),completed_at=$11 WHERE job_id=$12`,
 		job.Status, cursorKind, cursorEnvironment, cursorSecret, cursorVersion, cursorKMSKeyID, cursorKMSVersion,
-		processed, completedAt, job.ID); err != nil {
+		cursorCertificateKeyID, cursorCertificateKeyVersion, processed, completedAt, job.ID); err != nil {
 		return true, errors.New("persist project key rotation progress")
 	}
 	action := "key.project.rotate.progress"

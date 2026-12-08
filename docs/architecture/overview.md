@@ -24,7 +24,7 @@ flowchart LR
   CRYPTO --> LOCAL[Local key provider]
 ```
 
-The Kubernetes Operator is a separately deployed API client. General Redis Streams delivery remains out of scope. OSIRIS provides OpenTelemetry HTTP, PostgreSQL, Redis and worker rotation instrumentation, Prometheus scraping, optional OTLP logs/metrics/traces and a native health/alert view. HORUS service telemetry will join OSIRIS as HORUS is implemented. Historical storage, notifications and Operator reconciliation telemetry remain future work. Backup automation, restore workflows and key recovery are planned under OSIRIS; see [disaster recovery architecture](disaster-recovery.md).
+The Kubernetes Operator is a separately deployed API client for authorized secret delivery and HORUS certificate issuance/renewal. General Redis Streams delivery remains out of scope. OSIRIS provides OpenTelemetry HTTP, PostgreSQL, Redis and worker rotation instrumentation, Prometheus scraping, optional OTLP logs/metrics/traces and a native health/alert view. HORUS-specific telemetry, historical storage, notifications and Operator reconciliation telemetry remain future work. Backup automation, restore workflows and key recovery are planned under OSIRIS; see [disaster recovery architecture](disaster-recovery.md).
 
 ### ANUBIS workload identity direction
 
@@ -154,7 +154,7 @@ Keep the backend as one Go module and one modular monolith. The package paths se
 | 7 Kubernetes Operator | Kubebuilder, CRDs, secure auth, authorized synchronization, reconciliation/status and Helm | unit/integration, envtest/Kind, upgrade and failure/recovery tests |
 | 8 OSIRIS observability | OpenTelemetry, metrics/logs/traces, health, alerts and scoped integrations | real signals without sensitive/high-cardinality labels; separate from audit |
 | 9 ANUBIS workload identity | Provider-neutral machine identity and secret delivery through SDK, local agent and Kubernetes Operator; AWS first, then GCP and Azure | provider-specific proof validation, machine mapping, scoped authorization, SDK refresh and local delivery contracts |
-| 10 HORUS PKI | Root/intermediate CA, certificate lifecycle, ACME client and Kubernetes automation | signing-key custody, issuance profiles, revocation publication, ACME egress and recovery |
+| 10 HORUS PKI | ANUBIS-protected software CA keys, issuance policy, certificate lifecycle, CRL/OCSP, Let's Encrypt Cloudflare DNS-01 and Kubernetes automation | HSM/external CA signing, additional ACME/DNS providers, dashboard workflows, live egress/revocation and recovery exercises |
 | 11 OSIRIS backup and disaster recovery | Backup orchestration, recovery catalog, restoration and key recovery | isolated restore verification, key custody, retention, authorization, RPO/RTO and recovery runbooks |
 | Final hardening and release | Compose/external dependencies, Helm, HA/scaling, performance/security review, upgrade/rollback, backup/restore and release automation | tested operational and recovery procedures plus release evidence |
 

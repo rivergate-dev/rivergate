@@ -9,13 +9,13 @@ import (
 	"github.com/rivergate-dev/rivergate/internal/platform/authorization"
 )
 
-func (s *Service) RegisterDynamicCredentialProvider(ctx context.Context, principalID, organizationID, projectID, dsn string) (dynamiccredentials.ProviderMetadata, error) {
+func (s *Service) RegisterDynamicCredentialProvider(ctx context.Context, principalID, organizationID, projectID, providerType string, providerConfig []byte) (dynamiccredentials.ProviderMetadata, error) {
 	if err := s.authorize(ctx, principalID, organizationID, authorization.Project, projectID,
 		authorization.ManageKeys, "dynamic.provider.register"); err != nil {
 		return dynamiccredentials.ProviderMetadata{}, err
 	}
-	item, err := s.dynamic.RegisterPostgresProvider(ctx, organizationID, projectID, principalID,
-		requestIDFromContext(ctx), dsn)
+	item, err := s.dynamic.RegisterProvider(ctx, organizationID, projectID, principalID,
+		requestIDFromContext(ctx), providerType, providerConfig)
 	if err != nil {
 		return dynamiccredentials.ProviderMetadata{}, mapDynamicError(err)
 	}

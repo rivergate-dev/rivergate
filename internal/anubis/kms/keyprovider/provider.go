@@ -1,4 +1,4 @@
-// Package keyprovider defines the narrow key-wrapping boundary for local and future KMS/HSM adapters.
+// Package keyprovider defines the narrow key-wrapping boundary for local and cloud KMS providers.
 package keyprovider
 
 import (

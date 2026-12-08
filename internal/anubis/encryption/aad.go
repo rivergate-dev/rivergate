@@ -69,6 +69,11 @@ func canonicalKeyWrapAAD(c KeyWrapContext) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
+// KeyWrapAAD returns the canonical authenticated data used to bind wrapped
+// child keys to their hierarchy. External KMS adapters pass these exact bytes
+// as provider-side authenticated context.
+func KeyWrapAAD(c KeyWrapContext) ([]byte, error) { return canonicalKeyWrapAAD(c) }
+
 func writeCanonicalString(b *bytes.Buffer, value string) error {
 	if len(value) > 65535 {
 		return errors.New("canonical field exceeds size limit")

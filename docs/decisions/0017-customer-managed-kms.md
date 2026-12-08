@@ -1,6 +1,6 @@
 # ADR-0017: Customer-managed project KMS keys
 
-**Status:** Accepted for the initial internal-provider implementation. Native AWS KMS, Google Cloud KMS and Azure Key Vault adapters remain future work. Independent security review and lifecycle exercises are pending.
+**Status:** Accepted for the initial internal-provider implementation. Native AWS KMS, Google Cloud KMS and Azure Key Vault adapters are implemented for the deployment root wrapping key; the project KMS API still uses Rivergate's internal hierarchy. Adapter account and lifecycle exercises and independent security review are pending.
 
 ## Context
 
@@ -15,8 +15,8 @@ ANUBIS needs project-scoped cryptographic keys that applications can use through
 - A disabled key cannot encrypt or decrypt. Destruction requires prior disablement, clears every wrapped version and leaves tombstone metadata. Destruction is irreversible and is not scheduled for a grace period in this initial API.
 - `key.manage` controls creation, rotation, status and destruction. `key.use` controls encryption, decryption, and data-key generation or unwrap. Both are evaluated at project scope by Rivergate policy bindings. Machine identities remain limited to their approved secret-delivery operations.
 - Commit successful cryptographic-operation audit events before returning plaintext. Audit records contain operation, principal, tenant, key identifier and outcome only; never plaintext, ciphertext, nonces, key material or caller context.
-- Use the existing internal root → organization KEK → project encryption key hierarchy. Native external KMS providers need provider-specific custody, auth, rotation, restore and failure contracts before implementation.
+- Use the existing internal root → organization KEK → project encryption key hierarchy for customer-managed project keys. External provider adapters may wrap the hierarchy's root child keys, using operator-managed references and provider-native workload authentication. They do not change the customer-facing project KMS key format or export logical project key material.
 
 ## Consequences
 
-Applications can use project KMS keys without sending them through the secret engine. Key-use permission is distinct from secret-value permission. Disabling a key temporarily prevents access to ciphertext encrypted by every retained version. Destroying a key makes all data encrypted under its versions unrecoverable. Operators must retain backups and the internal root-key versions required for recovery. Cloud KMS support is not implied by this API and remains separate implementation work.
+Applications can use project KMS keys without sending them through the secret engine. Key-use permission is distinct from secret-value permission. Disabling a key temporarily prevents access to ciphertext encrypted by every retained version. Destroying a key makes all data encrypted under its versions unrecoverable. Operators must retain backups and the root-key versions required for recovery. Cloud account and restore exercises are still required before production use; see the [external root KMS operations guide](../operations/external-root-kms.md).

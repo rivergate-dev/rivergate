@@ -1,6 +1,6 @@
 # Key lifecycle, custody and recovery procedures
 
-**Status:** Phase 2 foundation is implemented. Phase 6 contains project, organization and root rewrap workflows, customer-managed project KMS keys, a PostgreSQL dynamic-credential lease provider, and a worker-backed schedule for requesting replacement static secret versions. The developer reported the automated checks passing on 2026-12-04; this KMS increment has not yet been independently verified. Manual rotation, recovery, provider-target and restart exercises remain pending, as does independent security review. DEK-compromise re-encryption, automatic retirement, additional credential-provider integrations and external KMS/HSM adapters are not implemented.
+**Status:** Phase 6 contains project, organization and root rewrap workflows, customer-managed project KMS keys, local/AWS/GCP/Azure root providers, PostgreSQL and Redis dynamic credential providers, and a worker-backed schedule for requesting replacement static secret versions. Existing automated checks were developer-reported passing on 2026-12-04; the new adapters have only been build-checked. Manual cloud-account, rotation, recovery, provider-target and restart exercises remain pending, as does independent security review. Redis expiry depends on worker-side user deletion. DEK-compromise re-encryption and automatic retirement remain open.
 
 ## Hierarchy and separation
 

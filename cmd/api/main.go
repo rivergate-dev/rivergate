@@ -10,7 +10,7 @@ import (
 	"syscall"
 
 	dynamiccredentials "github.com/rivergate-dev/rivergate/internal/anubis/dynamic"
-	postgrescredentials "github.com/rivergate-dev/rivergate/internal/anubis/dynamic/postgres"
+	dynamicregistry "github.com/rivergate-dev/rivergate/internal/anubis/dynamic/registry"
 	"github.com/rivergate-dev/rivergate/internal/anubis/kms"
 	"github.com/rivergate-dev/rivergate/internal/anubis/kms/keyprovider"
 	"github.com/rivergate-dev/rivergate/internal/anubis/secrets"
@@ -39,14 +39,11 @@ func run() error {
 	if cfg.Redis.Addr == "" {
 		return errors.New("REDIS_ADDR is required for the API process")
 	}
-	if cfg.RootKeyDir == "" {
-		return errors.New("ROOT_KEY_DIR is required for the API process")
-	}
-	rootKeys, err := keyprovider.LoadLocalKeyring(cfg.RootKeyDir)
+	rootKeys, closeRootKeys, err := keyprovider.LoadConfigured(context.Background(), cfg)
 	if err != nil {
 		return err
 	}
-	defer rootKeys.Close()
+	defer closeRootKeys()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	telemetry, err := observability.New(ctx, "rivergate-api", slog.Default())
@@ -98,9 +95,7 @@ func run() error {
 	}
 	dynamicService, err := dynamiccredentials.NewService(db, keyService, auditStore,
 		func(providerConfig dynamiccredentials.ProviderConfig) (dynamiccredentials.Provider, error) {
-			return postgrescredentials.New(postgrescredentials.Config{DSN: providerConfig.DSN,
-				AllowInsecureDevelopment: providerConfig.AllowInsecureDevelopment,
-				AllowedTargets:           providerConfig.AllowedTargets})
+			return dynamicregistry.New(providerConfig)
 		}, cfg.Environment == "development" || cfg.Environment == "test", cfg.DynamicCredentialAllowedTargets)
 	if err != nil {
 		return errors.New("configure dynamic credential service")

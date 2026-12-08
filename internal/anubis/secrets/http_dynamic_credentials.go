@@ -1,6 +1,7 @@
 package secrets
 
 import (
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -10,7 +11,15 @@ import (
 )
 
 type dynamicProviderRequest struct {
-	DSN string `json:"dsn"`
+	ProviderType string   `json:"provider_type"`
+	DSN          string   `json:"dsn"`
+	Address      string   `json:"address"`
+	Username     string   `json:"username"`
+	Password     string   `json:"password"`
+	Database     int      `json:"database"`
+	TLS          bool     `json:"tls"`
+	KeyPrefix    string   `json:"key_prefix"`
+	Commands     []string `json:"commands"`
 }
 
 type dynamicLeaseRequest struct {
@@ -37,12 +46,45 @@ func (h *Handler) listDynamicCredentialProviders(w http.ResponseWriter, r *http.
 
 func (h *Handler) registerDynamicCredentialProvider(w http.ResponseWriter, r *http.Request) {
 	var input dynamicProviderRequest
-	if err := readJSON(w, r, &input); err != nil || input.DSN == "" || len(input.DSN) > 8192 {
+	if err := readJSON(w, r, &input); err != nil {
 		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request", "provider configuration is invalid")
 		return
 	}
+	providerType := input.ProviderType
+	if providerType == "" && input.DSN != "" {
+		providerType = "postgresql"
+	}
+	var rawConfig []byte
+	switch providerType {
+	case "postgresql":
+		if input.DSN == "" || len(input.DSN) > 8192 {
+			httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request", "provider configuration is invalid")
+			return
+		}
+		rawConfig = []byte(input.DSN)
+	case "redis":
+		config := struct {
+			Address   string   `json:"address"`
+			Username  string   `json:"username"`
+			Password  string   `json:"password"`
+			Database  int      `json:"database"`
+			TLS       bool     `json:"tls"`
+			KeyPrefix string   `json:"key_prefix"`
+			Commands  []string `json:"commands"`
+		}{input.Address, input.Username, input.Password, input.Database, input.TLS, input.KeyPrefix, input.Commands}
+		var err error
+		rawConfig, err = json.Marshal(config)
+		if err != nil || len(rawConfig) > 8192 || input.Password == "" {
+			httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request", "provider configuration is invalid")
+			return
+		}
+	default:
+		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request", "provider configuration is invalid")
+		return
+	}
+	defer clear(rawConfig)
 	item, err := h.service.RegisterDynamicCredentialProvider(r.Context(), principal(r),
-		chi.URLParam(r, "organization"), chi.URLParam(r, "project"), input.DSN)
+		chi.URLParam(r, "organization"), chi.URLParam(r, "project"), providerType, rawConfig)
 	if err != nil {
 		writeServiceError(w, r, err)
 		return

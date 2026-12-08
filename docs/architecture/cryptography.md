@@ -25,18 +25,18 @@ Wrapped child keys also need authenticated context. Bind each wrapping operation
 ## Key hierarchy and providers
 
 ```text
-Root key (local protected key file initially; external KMS/HSM adapter later)
+Root key (protected local keyring or AWS KMS, Google Cloud KMS, or Azure Key Vault)
   └── organization KEK (one scope per organization)
        └── project encryption key (one scope per project)
             └── unique DEK per secret version/envelope revision
                  └── AES-256-GCM ciphertext
 ```
 
-The implemented `keyprovider.Provider` interface exposes key references and narrowly scoped active-version, wrap and unwrap operations; it does not expose a generic raw-root-key getter. Audit signing uses a separate interface and key policy. External KMS/HSM adapters, provider capability metadata and provider error taxonomy are not implemented yet. Support envelope metadata for future provider/algorithm version migration.
+The implemented `keyprovider.Provider` interface exposes key references and narrowly scoped active-version, wrap and unwrap operations; it does not expose a generic raw-root-key getter. Audit signing uses a separate interface and key policy. External root adapters use provider-native authenticated context where available; Azure validates a context digest inside its RSA-OAEP-256 wrapped payload. Provider account, outage, rotation and recovery exercises remain open. Support envelope metadata for future provider/algorithm version migration.
 
-The interface starts with Rivergate-managed local key custody. External KMS and HSM adapters are planned; each must be validated against actual provider APIs, permissions, quotas, deletion, multi-level wrapping and recovery behavior before claiming support. Provider-backed logical organization/project keys may map to provider key/version references without exporting raw material, if the adapter preserves independent rotation and recovery at each logical scope.
+The interface supports Rivergate-managed local key custody and native AWS KMS, Google Cloud KMS and Azure Key Vault root adapters. External root configuration is operator-managed and documented in [external root KMS operations](../operations/external-root-kms.md). Provider-backed logical organization/project keys may map to provider key/version references without exporting raw material, if the adapter preserves independent rotation and recovery at each logical scope.
 
-The local provider uses an explicit operator-controlled bootstrap to provision versioned root-key files outside PostgreSQL and Redis, with owner-only mode checks, atomic create-without-overwrite and no server-startup regeneration. Local development `make -C ../rivergate-deployment up` may invoke the explicit root-keygen command for its ignored `../rivergate-deployment/.dev` keyring. Production operators must provision and independently back up keys before creating protected data. Multi-replica API/worker instances receive key versions via a protected directory mount. File permissions do not protect against host root; use host access controls and disk encryption. Never put root material in an image, plain Helm values, logs or environment dumps. External KMS/HSM adapters are future providers, not currently implemented features. Full procedure is in [key lifecycle and custody](key-lifecycle.md) and [ADR-0003](../decisions/0003-key-custody-and-bootstrap.md).
+The local provider uses an explicit operator-controlled bootstrap to provision versioned root-key files outside PostgreSQL and Redis, with owner-only mode checks, atomic create-without-overwrite and no server-startup regeneration. Local development `make -C ../rivergate-deployment up` may invoke the explicit root-keygen command for its ignored `../rivergate-deployment/.dev` keyring. Production operators must provision and independently back up keys before creating protected data. Multi-replica API/worker instances receive key versions via a protected directory mount. File permissions do not protect against host root; use host access controls and disk encryption. Never put root material in an image, plain Helm values, logs or environment dumps. Full procedure is in [key lifecycle and custody](key-lifecycle.md) and [ADR-0003](../decisions/0003-key-custody-and-bootstrap.md).
 
 ## Key lifecycle
 

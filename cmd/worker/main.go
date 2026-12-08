@@ -36,14 +36,11 @@ func run() error {
 	if cfg.AuditSigningKeyFile == "" {
 		return errors.New("AUDIT_SIGNING_KEY_FILE is required for the worker process")
 	}
-	if cfg.RootKeyDir == "" {
-		return errors.New("ROOT_KEY_DIR is required for the worker process")
-	}
-	rootKeys, err := keyprovider.LoadLocalKeyring(cfg.RootKeyDir)
+	rootKeys, closeRootKeys, err := keyprovider.LoadConfigured(context.Background(), cfg)
 	if err != nil {
 		return err
 	}
-	defer rootKeys.Close()
+	defer closeRootKeys()
 	auditSigner, err := signing.Load(cfg.AuditSigningKeyFile)
 	if err != nil {
 		return err

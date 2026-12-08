@@ -21,26 +21,37 @@ const maxConfigFileSize = 1 << 20
 // Config contains non-secret settings and the contents loaded from secret files.
 // Do not log this structure or add a formatter that prints its fields.
 type Config struct {
-	Environment                     string   `json:"environment"`
-	HTTPAddr                        string   `json:"http_addr"`
-	DashboardURL                    string   `json:"dashboard_url"`
-	WorkerHealthAddr                string   `json:"worker_health_addr"`
-	MetricsAddr                     string   `json:"metrics_addr"`
-	WorkerMetricsAddr               string   `json:"worker_metrics_addr"`
-	WorkerHealthURL                 string   `json:"worker_health_url"`
-	LogLevel                        string   `json:"log_level"`
-	LogFormat                       string   `json:"log_format"`
-	RootKeyDir                      string   `json:"root_key_dir"`
-	AuditSigningKeyFile             string   `json:"audit_signing_key_file"`
-	DynamicCredentialAllowedTargets []string `json:"dynamic_credential_allowed_targets"`
-	AuditCheckpointInterval         Duration `json:"audit_checkpoint_interval"`
-	ReadHeaderTimeout               Duration `json:"read_header_timeout"`
-	ReadTimeout                     Duration `json:"read_timeout"`
-	WriteTimeout                    Duration `json:"write_timeout"`
-	IdleTimeout                     Duration `json:"idle_timeout"`
-	ShutdownTimeout                 Duration `json:"shutdown_timeout"`
-	Database                        Database `json:"database"`
-	Redis                           Redis    `json:"redis"`
+	Environment                     string             `json:"environment"`
+	HTTPAddr                        string             `json:"http_addr"`
+	DashboardURL                    string             `json:"dashboard_url"`
+	WorkerHealthAddr                string             `json:"worker_health_addr"`
+	MetricsAddr                     string             `json:"metrics_addr"`
+	WorkerMetricsAddr               string             `json:"worker_metrics_addr"`
+	WorkerHealthURL                 string             `json:"worker_health_url"`
+	LogLevel                        string             `json:"log_level"`
+	LogFormat                       string             `json:"log_format"`
+	RootKeyProvider                 string             `json:"root_key_provider"`
+	RootKeyDir                      string             `json:"root_key_dir"`
+	RootKMSKeyID                    string             `json:"root_kms_key_id"`
+	RootKMSKeyVersion               uint32             `json:"root_kms_key_version"`
+	RootKMSAWSRegion                string             `json:"root_kms_aws_region"`
+	RootKMSRetainedKeys             []RootKeyReference `json:"root_kms_retained_keys"`
+	AuditSigningKeyFile             string             `json:"audit_signing_key_file"`
+	DynamicCredentialAllowedTargets []string           `json:"dynamic_credential_allowed_targets"`
+	AuditCheckpointInterval         Duration           `json:"audit_checkpoint_interval"`
+	ReadHeaderTimeout               Duration           `json:"read_header_timeout"`
+	ReadTimeout                     Duration           `json:"read_timeout"`
+	WriteTimeout                    Duration           `json:"write_timeout"`
+	IdleTimeout                     Duration           `json:"idle_timeout"`
+	ShutdownTimeout                 Duration           `json:"shutdown_timeout"`
+	Database                        Database           `json:"database"`
+	Redis                           Redis              `json:"redis"`
+}
+
+// RootKeyReference allows unwrap of records protected by an older cloud KMS key.
+type RootKeyReference struct {
+	ID      string `json:"id"`
+	Version uint32 `json:"version"`
 }
 
 type Duration time.Duration
@@ -113,6 +124,7 @@ func Load() (Config, error) {
 		WorkerMetricsAddr:       "127.0.0.1:9465",
 		LogLevel:                "info",
 		LogFormat:               "json",
+		RootKeyProvider:         "local",
 		AuditCheckpointInterval: Duration(5 * time.Minute),
 		ReadHeaderTimeout:       Duration(5 * time.Second),
 		ReadTimeout:             Duration(15 * time.Second),
@@ -191,6 +203,16 @@ func applyEnvironment(cfg *Config) error {
 	setString("LOG_LEVEL", &cfg.LogLevel)
 	setString("LOG_FORMAT", &cfg.LogFormat)
 	setString("ROOT_KEY_DIR", &cfg.RootKeyDir)
+	setString("ROOT_KEY_PROVIDER", &cfg.RootKeyProvider)
+	setString("ROOT_KMS_KEY_ID", &cfg.RootKMSKeyID)
+	setString("ROOT_KMS_AWS_REGION", &cfg.RootKMSAWSRegion)
+	if value, ok := os.LookupEnv("ROOT_KMS_KEY_VERSION"); ok {
+		version, err := strconv.ParseUint(strings.TrimSpace(value), 10, 32)
+		if err != nil || version == 0 {
+			return errors.New("ROOT_KMS_KEY_VERSION must be a positive integer")
+		}
+		cfg.RootKMSKeyVersion = uint32(version)
+	}
 	setString("AUDIT_SIGNING_KEY_FILE", &cfg.AuditSigningKeyFile)
 	if value, ok := os.LookupEnv("DYNAMIC_CREDENTIAL_ALLOWED_TARGETS"); ok {
 		cfg.DynamicCredentialAllowedTargets = splitAllowedTargets(value)
@@ -343,6 +365,24 @@ func validate(cfg Config) error {
 	case "development", "test", "production":
 	default:
 		return errors.New("RIVERGATE_ENV must be development, test, or production")
+	}
+	switch strings.ToLower(cfg.RootKeyProvider) {
+	case "local":
+	case "aws":
+		if cfg.RootKMSKeyID == "" || cfg.RootKMSKeyVersion == 0 || cfg.RootKMSAWSRegion == "" {
+			return errors.New("ROOT_KMS_KEY_ID, ROOT_KMS_KEY_VERSION, and ROOT_KMS_AWS_REGION are required for AWS KMS")
+		}
+	case "gcp", "google", "azure", "azure-key-vault":
+		if cfg.RootKMSKeyID == "" || cfg.RootKMSKeyVersion == 0 {
+			return errors.New("ROOT_KMS_KEY_ID and ROOT_KMS_KEY_VERSION are required for external KMS")
+		}
+	default:
+		return errors.New("ROOT_KEY_PROVIDER must be local, aws, gcp, or azure")
+	}
+	for _, ref := range cfg.RootKMSRetainedKeys {
+		if strings.TrimSpace(ref.ID) == "" || ref.Version == 0 {
+			return errors.New("ROOT_KMS_RETAINED_KEYS contains an invalid key reference")
+		}
 	}
 	if _, _, err := net.SplitHostPort(cfg.HTTPAddr); err != nil {
 		return errors.New("HTTP_ADDR must be a host:port address")

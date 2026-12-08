@@ -17,6 +17,7 @@ import (
 )
 
 type ProviderConfig struct {
+	Type                     string `json:"type"`
 	DSN                      string `json:"-"`
 	AllowInsecureDevelopment bool
 	AllowedTargets           []string `json:"-"`
@@ -69,30 +70,36 @@ func NewService(pool *pgxpool.Pool, keys *keymanagement.Service, auditStore *aud
 }
 
 func (s *Service) RegisterPostgresProvider(ctx context.Context, organizationID, projectID, actorID, requestID, dsn string) (ProviderMetadata, error) {
+	return s.RegisterProvider(ctx, organizationID, projectID, actorID, requestID, "postgresql", []byte(dsn))
+}
+
+func (s *Service) RegisterProvider(ctx context.Context, organizationID, projectID, actorID, requestID, providerType string, rawConfig []byte) (ProviderMetadata, error) {
 	if !validIdentifier(organizationID) || !validIdentifier(projectID) || !validIdentifier(actorID) ||
-		!validIdentifier(requestID) || dsn == "" || len(dsn) > 8192 {
+		!validIdentifier(requestID) || len(rawConfig) == 0 || len(rawConfig) > 8192 ||
+		(providerType != "postgresql" && providerType != "redis") {
 		return ProviderMetadata{}, ErrInvalidLease
 	}
-	provider, err := s.factory(ProviderConfig{DSN: dsn, AllowInsecureDevelopment: s.allowInsecureDevelopment,
+	provider, err := s.factory(ProviderConfig{Type: providerType, DSN: string(rawConfig), AllowInsecureDevelopment: s.allowInsecureDevelopment,
 		AllowedTargets: append([]string(nil), s.allowedTargets...)})
 	if err != nil {
 		if auditErr := s.recordProviderFailure(ctx, organizationID, actorID, requestID); auditErr != nil {
 			return ProviderMetadata{}, auditErr
 		}
-		return ProviderMetadata{}, errors.New("invalid PostgreSQL dynamic credential provider configuration")
+		return ProviderMetadata{}, errors.New("invalid dynamic credential provider configuration")
 	}
+	defer closeProvider(provider)
 	validator, ok := provider.(interface{ ValidateTarget(context.Context) error })
 	if !ok {
 		if auditErr := s.recordProviderFailure(ctx, organizationID, actorID, requestID); auditErr != nil {
 			return ProviderMetadata{}, auditErr
 		}
-		return ProviderMetadata{}, errors.New("PostgreSQL dynamic credential provider validation is unavailable")
+		return ProviderMetadata{}, errors.New("dynamic credential provider validation is unavailable")
 	}
 	if err := validator.ValidateTarget(ctx); err != nil {
 		if auditErr := s.recordProviderFailure(ctx, organizationID, actorID, requestID); auditErr != nil {
 			return ProviderMetadata{}, auditErr
 		}
-		return ProviderMetadata{}, errors.New("PostgreSQL dynamic credential target validation failed")
+		return ProviderMetadata{}, errors.New("dynamic credential target validation failed")
 	}
 	var idBytes [16]byte
 	if _, err := rand.Read(idBytes[:]); err != nil {
@@ -101,7 +108,7 @@ func (s *Service) RegisterPostgresProvider(ctx context.Context, organizationID, 
 	providerID := hex.EncodeToString(idBytes[:])
 	target := provider.Target()
 	metadata := ProviderMetadata{ID: providerID, OrganizationID: organizationID, ProjectID: projectID,
-		Type: "postgresql", Host: target.Host, Port: target.Port, Database: target.Database, Status: "active"}
+		Type: providerType, Host: target.Host, Port: target.Port, Database: target.Database, Status: "active"}
 	dataKey := make([]byte, cryptography.AES256KeySize)
 	if _, err := rand.Read(dataKey); err != nil {
 		return ProviderMetadata{}, errors.New("generate provider configuration key")
@@ -122,7 +129,7 @@ func (s *Service) RegisterPostgresProvider(ctx context.Context, organizationID, 
 		return ProviderMetadata{}, errors.New("wrap dynamic credential provider configuration key")
 	}
 	aad := providerConfigAAD(organizationID, projectID, providerID, 1)
-	nonce, ciphertext, err := cryptography.Seal(dataKey, []byte(dsn), aad)
+	nonce, ciphertext, err := cryptography.Seal(dataKey, rawConfig, aad)
 	if err != nil {
 		return ProviderMetadata{}, errors.New("encrypt dynamic credential provider configuration")
 	}
@@ -142,8 +149,8 @@ func (s *Service) RegisterPostgresProvider(ctx context.Context, organizationID, 
 	err = tx.QueryRow(ctx, `INSERT INTO dynamic_credential_providers
 		(provider_id,organization_id,project_id,provider_type,target_host,target_port,target_database,
 		config_version,organization_key_id,organization_key_version,wrapped_data_key,config_nonce,encrypted_config,status,configured_by)
-		VALUES ($1,$2,$3,'postgresql',$4,$5,$6,1,$7,$8,$9,$10,$11,'active',$12)
-		RETURNING created_at,updated_at`, providerID, organizationID, projectID, target.Host, target.Port,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,1,$8,$9,$10,$11,$12,'active',$13)
+		RETURNING created_at,updated_at`, providerID, organizationID, projectID, providerType, target.Host, target.Port,
 		target.Database, organizationKey.ID, organizationKey.Version, wrapped, nonce, ciphertext, actorID).
 		Scan(&metadata.CreatedAt, &metadata.UpdatedAt)
 	if err != nil {
@@ -159,6 +166,12 @@ func (s *Service) RegisterPostgresProvider(ctx context.Context, organizationID, 
 		return ProviderMetadata{}, errors.New("commit dynamic credential provider registration")
 	}
 	return metadata, nil
+}
+
+func closeProvider(provider Provider) {
+	if closer, ok := provider.(interface{ Close() error }); ok {
+		_ = closer.Close()
+	}
 }
 
 func (s *Service) recordProviderFailure(ctx context.Context, organizationID, actorID, requestID string) error {
@@ -230,7 +243,7 @@ func (s *Service) loadProvider(ctx context.Context, organizationID, projectID, p
 		return nil, errors.New("decrypt dynamic credential provider configuration")
 	}
 	defer clear(config)
-	provider, err := s.factory(ProviderConfig{DSN: string(config), AllowInsecureDevelopment: s.allowInsecureDevelopment,
+	provider, err := s.factory(ProviderConfig{Type: record.Type, DSN: string(config), AllowInsecureDevelopment: s.allowInsecureDevelopment,
 		AllowedTargets: append([]string(nil), s.allowedTargets...)})
 	if err != nil {
 		return nil, errors.New("load dynamic credential provider configuration")

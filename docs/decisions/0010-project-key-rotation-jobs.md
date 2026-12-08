@@ -24,5 +24,5 @@ This is a database-bound job, so PostgreSQL is both the durable queue and source
 - New secret versions use the new active project key as soon as the start transaction commits, while old history remains decryptable during rewrap.
 - A batch is atomic with its audit record. Worker restart resumes from the last committed cursor. The worker does not retire old key versions.
 - This workflow rotates project keys only. Organization KEK rotation, root-key rotation, DEK compromise response/re-encryption, automated secret credential rotation, dynamic credentials, leases, schedules, and external provider adapters are covered separately.
-- Customer-managed project KMS behavior is defined in [ADR-0017](0017-customer-managed-kms.md). Native external KMS providers remain open.
+- Customer-managed project KMS behavior is defined in [ADR-0017](0017-customer-managed-kms.md). Native external KMS adapters currently back the deployment root provider; direct external wrapping of project KMS keys remains out of scope.
 - Production use still requires integration verification, failure/recovery exercises, independent security review, and an explicit retention policy for retained keys and backups.

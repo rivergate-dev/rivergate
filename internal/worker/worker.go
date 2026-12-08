@@ -9,7 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rivergate-dev/rivergate/internal/anubis/dynamic"
-	postgrescredentials "github.com/rivergate-dev/rivergate/internal/anubis/dynamic/postgres"
+	dynamicregistry "github.com/rivergate-dev/rivergate/internal/anubis/dynamic/registry"
 	"github.com/rivergate-dev/rivergate/internal/anubis/kms"
 	"github.com/rivergate-dev/rivergate/internal/anubis/kms/keyprovider"
 	"github.com/rivergate-dev/rivergate/internal/anubis/secrets"
@@ -45,9 +45,7 @@ func Run(ctx context.Context, logger *slog.Logger, database *pgxpool.Pool, redis
 	}
 	dynamicService, err := dynamiccredentials.NewService(database, keyService, auditStore,
 		func(providerConfig dynamiccredentials.ProviderConfig) (dynamiccredentials.Provider, error) {
-			return postgrescredentials.New(postgrescredentials.Config{DSN: providerConfig.DSN,
-				AllowInsecureDevelopment: providerConfig.AllowInsecureDevelopment,
-				AllowedTargets:           providerConfig.AllowedTargets})
+			return dynamicregistry.New(providerConfig)
 		}, cfg.Environment == "development" || cfg.Environment == "test", cfg.DynamicCredentialAllowedTargets)
 	if err != nil {
 		return err

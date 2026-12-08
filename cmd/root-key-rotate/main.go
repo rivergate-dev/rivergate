@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/rivergate-dev/rivergate/internal/anubis/kms"
 	"github.com/rivergate-dev/rivergate/internal/anubis/kms/keyprovider"
@@ -24,7 +25,7 @@ func main() {
 }
 
 func run() error {
-	keyDir := flag.String("key-dir", "../rivergate-deployment/.dev/secrets/root-keys", "protected root key directory")
+	keyDir := flag.String("key-dir", "", "override root key directory for local provider")
 	operator := flag.String("operator", "", "operator identity to record in the audit event")
 	jobID := flag.String("job", "", "read status for a root rotation job instead of starting one")
 	flag.Parse()
@@ -35,11 +36,17 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	root, err := keyprovider.LoadLocalKeyring(*keyDir)
+	if *keyDir != "" {
+		if cfg.RootKeyProvider != "" && !strings.EqualFold(cfg.RootKeyProvider, "local") {
+			return errors.New("--key-dir can only be used with ROOT_KEY_PROVIDER=local")
+		}
+		cfg.RootKeyDir = *keyDir
+	}
+	root, closeRoot, err := keyprovider.LoadConfigured(context.Background(), cfg)
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer closeRoot()
 	ctx := context.Background()
 	db, err := postgres.NewPool(ctx, cfg.Database)
 	if err != nil {

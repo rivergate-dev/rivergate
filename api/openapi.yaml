@@ -899,7 +899,7 @@ paths:
     get:
       tags: [Dynamic Credentials]
       operationId: listDynamicCredentialProviders
-      summary: List PostgreSQL dynamic credential providers
+      summary: List dynamic credential providers
       description: Requires project metadata access. Provider credentials are never returned.
       responses:
         '200': { $ref: '#/components/responses/Items' }
@@ -907,9 +907,9 @@ paths:
         '503': { $ref: '#/components/responses/Unavailable' }
     post:
       tags: [Dynamic Credentials]
-      operationId: registerPostgresDynamicCredentialProvider
-      summary: Register a PostgreSQL dynamic credential target
-      description: Requires project key-management permission. The DSN is root-wrapped and encrypted at rest. Rivergate validates verified TLS, safe parameter logging, and installed provider functions before saving it.
+      operationId: registerDynamicCredentialProvider
+      summary: Register a dynamic credential target
+      description: Requires project key-management permission. Provider configuration is organization-KEK-wrapped and encrypted at rest. PostgreSQL targets are checked for verified TLS, safe parameter logging, and installed provider functions. Redis targets use ACL users restricted to a key prefix and command allowlist; lease expiry and revocation require the Rivergate worker.
       parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
       requestBody:
         required: true
@@ -917,9 +917,27 @@ paths:
           application/json:
             schema:
               type: object
-              required: [dsn]
-              properties:
-                dsn: { type: string, format: password, writeOnly: true, maxLength: 8192, description: Sensitive provider connection string; never returned. }
+              oneOf:
+                - type: object
+                  required: [provider_type, dsn]
+                  properties:
+                    provider_type: { type: string, const: postgresql }
+                    dsn: { type: string, format: password, writeOnly: true, maxLength: 8192, description: Sensitive PostgreSQL connection string; never returned. }
+                - type: object
+                  required: [provider_type, address, username, password, key_prefix]
+                  properties:
+                    provider_type: { type: string, const: redis }
+                    address: { type: string, description: Redis host and port. Must match DYNAMIC_CREDENTIAL_ALLOWED_TARGETS. }
+                    username: { type: string, description: Redis administrative ACL username. }
+                    password: { type: string, format: password, writeOnly: true, maxLength: 4096, description: Redis administrative ACL password; encrypted at rest and never returned. }
+                    database: { type: integer, minimum: 0, default: 0 }
+                    tls: { type: boolean, default: true }
+                    key_prefix: { type: string, minLength: 1, maxLength: 128, description: Every issued Redis ACL user is restricted to keys beginning with this prefix. }
+                    commands:
+                      type: array
+                      maxItems: 32
+                      uniqueItems: true
+                      items: { type: string, enum: [get, set, del, exists, expire, ttl, incr, decr, hget, hset, hdel, lrange, lpush, rpush, sadd, srem, smembers, zadd, zrange, zrem, mget, mset] }
       responses:
         '201': { $ref: '#/components/responses/Created' }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -936,8 +954,8 @@ paths:
     post:
       tags: [Dynamic Credentials]
       operationId: issueDynamicCredential
-      summary: Issue a PostgreSQL login role with a time-limited lease
-      description: Requires secret-write permission. The generated password is returned once and never stored by Rivergate. Default duration is 3600 seconds and the hard maximum is 86400 seconds. PostgreSQL login expiry is followed by asynchronous role revocation and session termination.
+      summary: Issue a dynamic credential with a time-limited lease
+      description: Requires secret-write permission. The generated password is returned once and never stored by Rivergate. Default duration is 3600 seconds and the hard maximum is 86400 seconds. PostgreSQL login expiry is followed by asynchronous role revocation and session termination. Redis ACL users are revoked asynchronously by the worker.
       parameters:
         - { $ref: '#/components/parameters/CSRFToken' }
         - { $ref: '#/components/parameters/IdempotencyKey' }
@@ -1509,7 +1527,7 @@ components:
         id: { type: string }
         organization_id: { type: string }
         project_id: { type: string }
-        type: { type: string, enum: [postgresql] }
+        type: { type: string, enum: [postgresql, redis] }
         host: { type: string }
         port: { type: integer }
         database: { type: string }

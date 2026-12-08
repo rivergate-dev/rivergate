@@ -8,6 +8,7 @@
   "worker_health_url": "",
   "log_level": "info",
   "log_format": "json",
+  "root_key_provider": "local",
   "root_key_dir": "../rivergate-deployment/.dev/secrets/root-keys",
   "audit_signing_key_file": "",
   "audit_checkpoint_interval": "5m",

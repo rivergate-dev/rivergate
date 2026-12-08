@@ -122,8 +122,9 @@ func (s *Service) IssueLease(ctx context.Context, organizationID, projectID, pro
 	provider, err := s.loadProvider(ctx, organizationID, projectID, providerID)
 	if err != nil {
 		_ = s.finishIssueFailure(ctx, leaseID, principalID, requestID, nil, "dynamic.lease.issue.failed", nil)
-		return IssuedCredential{}, errors.New("load PostgreSQL dynamic credential provider")
+		return IssuedCredential{}, errors.New("load dynamic credential provider")
 	}
+	defer closeProvider(provider)
 	password, err := GeneratePassword()
 	if err != nil {
 		_ = s.finishIssueFailure(ctx, leaseID, principalID, requestID, provider, "dynamic.lease.issue.failed", nil)
@@ -132,7 +133,7 @@ func (s *Service) IssueLease(ctx context.Context, organizationID, projectID, pro
 	defer clear(password)
 	if err := provider.Issue(ctx, IssueRequest{LeaseID: leaseID, Password: password, ExpiresAt: expiresAt}); err != nil {
 		_ = s.finishIssueFailure(ctx, leaseID, principalID, requestID, provider, "dynamic.lease.issue.failed", nil)
-		return IssuedCredential{}, errors.New("PostgreSQL dynamic credential issuance failed")
+		return IssuedCredential{}, errors.New("dynamic credential issuance failed")
 	}
 	metadata, err := s.finishIssueSuccess(ctx, leaseID, organizationID, projectID, providerID,
 		principalID, requestID, expiresAt)
@@ -257,8 +258,9 @@ func (s *Service) RenewLease(ctx context.Context, organizationID, projectID, lea
 	provider, err := s.loadProvider(ctx, organizationID, projectID, lease.ProviderID)
 	if err != nil {
 		_ = s.finishRenewFailure(ctx, lease, requestID, nil)
-		return IssuedCredential{}, errors.New("load PostgreSQL dynamic credential provider")
+		return IssuedCredential{}, errors.New("load dynamic credential provider")
 	}
+	defer closeProvider(provider)
 	password, err := GeneratePassword()
 	if err != nil {
 		_ = s.finishRenewFailure(ctx, lease, requestID, provider)
@@ -267,7 +269,7 @@ func (s *Service) RenewLease(ctx context.Context, organizationID, projectID, lea
 	defer clear(password)
 	if err := provider.Renew(ctx, IssueRequest{LeaseID: leaseID, Password: password, ExpiresAt: expiresAt}); err != nil {
 		_ = s.finishRenewFailure(ctx, lease, requestID, provider)
-		return IssuedCredential{}, errors.New("PostgreSQL dynamic credential renewal failed")
+		return IssuedCredential{}, errors.New("dynamic credential renewal failed")
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -339,6 +341,7 @@ func (s *Service) RevokeLease(ctx context.Context, organizationID, projectID, le
 		}
 		return LeaseMetadata{}, errors.New("dynamic credential revocation is pending retry")
 	}
+	defer closeProvider(provider)
 	if err := provider.Revoke(ctx, leaseID); err != nil {
 		if retryErr := s.finishRevocationFailure(ctx, lease, "", "human", principalID, "dynamic.lease.revoke.retry", requestID); retryErr != nil {
 			return LeaseMetadata{}, retryErr
@@ -551,6 +554,7 @@ func (s *Service) ProcessDueLeaseRevocation(ctx context.Context) (bool, error) {
 	}
 	provider, err := s.loadProvider(ctx, operation.OrganizationID, operation.ProjectID, operation.ProviderID)
 	if err == nil {
+		defer closeProvider(provider)
 		err = provider.Revoke(ctx, operation.ID)
 	}
 	if err != nil {

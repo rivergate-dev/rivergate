@@ -1,6 +1,6 @@
 # Key lifecycle, custody and recovery procedures
 
-**Status:** Phase 2 foundation is implemented. Phase 6 contains project, organization and root rewrap workflows, a PostgreSQL dynamic-credential lease provider, and a worker-backed schedule for requesting replacement static secret versions. The developer reported the automated checks passing on 2026-12-04. Manual rotation, recovery, provider-target and restart exercises remain pending, as does independent security review. DEK-compromise re-encryption, automatic retirement, additional credential-provider integrations, external KMS/HSM adapters and customer-facing KMS APIs are not implemented.
+**Status:** Phase 2 foundation is implemented. Phase 6 contains project, organization and root rewrap workflows, customer-managed project KMS keys, a PostgreSQL dynamic-credential lease provider, and a worker-backed schedule for requesting replacement static secret versions. The developer reported the automated checks passing on 2026-12-04; this KMS increment has not yet been independently verified. Manual rotation, recovery, provider-target and restart exercises remain pending, as does independent security review. DEK-compromise re-encryption, automatic retirement, additional credential-provider integrations and external KMS/HSM adapters are not implemented.
 
 ## Hierarchy and separation
 
@@ -17,7 +17,7 @@ Separate audit signing key (separate provider key policy/key ID)
 
 The local root key protects organization KEKs. Organization KEKs wrap project keys. Project keys wrap each secret version's DEK. Root/org/project keys and DEKs have explicit IDs and versions. Wrapped child key material and metadata may be stored in PostgreSQL; plaintext root, KEK, project-key, and DEK bytes are never persisted there or in Redis. The audit signing key is not derived from or reused as any data-encryption key.
 
-An external KMS/HSM provider is a future adapter contract, not an implemented capability. Adapters must preserve logical organization/project scopes and independent rotation/recovery, and must not export a non-exportable provider key.
+Customer-managed project KMS keys are wrapped by the internal project key hierarchy. Native AWS KMS, Google Cloud KMS and Azure Key Vault root-provider adapters are future work. Adapters must preserve logical organization/project scopes and independent rotation/recovery, and must not export a non-exportable provider key.
 
 Provision the audit signing key independently from the data root-key file and give it a distinct identity and access policy. If local signing is used initially, store its private key in a separate protected path/volume available only to the audit checkpoint signer role; do not derive it from the data root key. Export the public verification key and key ID to the independent checkpoint archive. Rotation/revocation must preserve historical verification keys for previously signed checkpoints.
 
@@ -58,7 +58,7 @@ An organization key manager starts rotation through the authenticated organizati
 
 ### Project encryption key rotation
 
-The current implementation starts an audited PostgreSQL job from the project security view. It activates a fresh key under the active organization KEK, marks the prior active project key retained, then rewraps historical DEKs in batches of 100. Secret ciphertext, nonce, AAD, logical version IDs and version numbers remain unchanged. Secret writes lock the active key record through commit so an in-flight write cannot persist an envelope under a key after activation changes. The worker resumes from a durable composite cursor after restart. Each batch and its audit event commit atomically. The API exposes job identifiers and progress only.
+The current implementation starts an audited PostgreSQL job from the project security view. It activates a fresh key under the active organization KEK, marks the prior active project key retained, then rewraps historical secret DEKs and customer-managed KMS key versions in batches of 100. Secret and KMS ciphertext, nonces, AAD, logical version IDs and version numbers remain unchanged. Secret and KMS key writes fence against project-key activation so they cannot persist under the prior key after rotation begins. The worker resumes from a durable typed cursor after restart. Each batch and its audit event commit atomically. The API exposes job identifiers and progress only.
 
 Before starting, create and verify a database backup and confirm root-key recovery access. Verify the job reaches `completed`, all historical versions still decrypt, new versions use the new active key, and the audit chain verifies. Previous project-key versions remain retained for restore points; this workflow does not retire or destroy them. See [ADR-0010](../decisions/0010-project-key-rotation-jobs.md). Automated checks were developer-reported passing; the manual recovery exercise remains open.
 

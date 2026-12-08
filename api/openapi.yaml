@@ -17,6 +17,7 @@ tags:
   - name: Projects
   - name: Environments
   - name: Secrets
+  - name: KMS
   - name: Dynamic Credentials
   - name: Observability
 security:
@@ -519,7 +520,18 @@ paths:
       tags: [Organizations]
       operationId: grantPolicyBinding
       parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
-      requestBody: { $ref: '#/components/requestBodies/JSON' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [principal_id, scope_type, scope_id, role]
+              properties:
+                principal_id: { type: string }
+                scope_type: { type: string, enum: [organization, project, environment, secret] }
+                scope_id: { type: string }
+                role: { type: string, enum: [owner, admin, developer, secret_reader, auditor, operator, key_user] }
       responses:
         '201': { $ref: '#/components/responses/Created' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -657,7 +669,7 @@ paths:
       tags: [Projects]
       operationId: startProjectKeyRotation
       summary: Start or resume the current project-key rewrap job
-      description: Requires project key-management permission. Activates a new project key and asynchronously rewraps historical DEKs in durable PostgreSQL batches. Secret ciphertext and plaintext are not changed or returned; previous keys are retained.
+      description: Requires project key-management permission. Activates a new project key and asynchronously rewraps historical secret DEKs and customer-managed KMS key versions in durable PostgreSQL batches. Data ciphertext and plaintext are not changed or returned; previous keys are retained.
       parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
       responses:
         '202':
@@ -686,6 +698,197 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ProjectKeyRotationJob' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/kms/keys:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+    get:
+      tags: [KMS]
+      operationId: listKMSKeys
+      summary: List project KMS key metadata
+      description: Requires project metadata access. Key material and wrapped key bytes are never returned.
+      responses:
+        '200': { $ref: '#/components/responses/Items' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    post:
+      tags: [KMS]
+      operationId: createKMSKey
+      summary: Create a customer managed AES-256-GCM key
+      description: Requires project key-management permission. The generated key is wrapped by the project's active key before PostgreSQL storage.
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateKMSKeyRequest' }
+      responses:
+        '201': { description: Key created, content: { application/json: { schema: { $ref: '#/components/schemas/KMSKey' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/kms/keys/{key}:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - name: key
+        in: path
+        required: true
+        schema: { type: string }
+    put:
+      tags: [KMS]
+      operationId: setKMSKeyStatus
+      summary: Enable or disable a KMS key
+      description: Disabling prevents new encryption and decryption operations. Requires project key-management permission.
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KMSKeyStatusRequest' }
+      responses:
+        '200': { description: Updated metadata, content: { application/json: { schema: { $ref: '#/components/schemas/KMSKey' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    delete:
+      tags: [KMS]
+      operationId: destroyKMSKey
+      summary: Destroy a disabled KMS key and all its versions
+      description: Irreversibly clears all wrapped key material while retaining audited tombstone metadata. Disable the key first. Requires project key-management permission.
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      responses:
+        '204': { description: Wrapped material destroyed }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/kms/keys/{key}/rotate:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - name: key
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [KMS]
+      operationId: rotateKMSKey
+      summary: Create and activate a new key version
+      description: The previous version remains available for decrypting existing ciphertext. Requires project key-management permission.
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      responses:
+        '200': { description: New active version, content: { application/json: { schema: { $ref: '#/components/schemas/KMSKey' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/kms/keys/{key}/encrypt:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - name: key
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [KMS]
+      operationId: encryptWithKMSKey
+      summary: Encrypt data using the active KMS key version
+      description: Requires project key-use permission. Plaintext is accepted only in the request body; returned envelope includes the authenticated encryption context.
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KMSEncryptRequest' }
+      responses:
+        '200': { description: Authenticated ciphertext, content: { application/json: { schema: { $ref: '#/components/schemas/KMSEnvelope' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/kms/keys/{key}/decrypt:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - name: key
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [KMS]
+      operationId: decryptWithKMSKey
+      summary: Decrypt data using a retained or active key version
+      description: Requires project key-use permission. Plaintext is returned only after the durable audit event commits.
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [envelope]
+              properties:
+                envelope: { $ref: '#/components/schemas/KMSEnvelope' }
+      responses:
+        '200': { description: Plaintext as base64 bytes, content: { application/json: { schema: { type: object, required: [plaintext], properties: { plaintext: { type: string, format: byte } } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/kms/keys/{key}/data-keys:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - name: key
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [KMS]
+      operationId: generateKMSDataKey
+      summary: Generate a DEK and return plaintext and wrapped copies
+      description: Requires project key-use permission. The plaintext key is returned once; Rivergate does not persist it.
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      responses:
+        '200': { description: Generated data key, content: { application/json: { schema: { $ref: '#/components/schemas/KMSDataKey' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/organizations/{organization}/projects/{project}/kms/keys/{key}/data-keys/decrypt:
+    parameters:
+      - { $ref: '#/components/parameters/Organization' }
+      - { $ref: '#/components/parameters/Project' }
+      - name: key
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [KMS]
+      operationId: unwrapKMSDataKey
+      summary: Unwrap a previously generated DEK
+      description: Requires project key-use permission and returns plaintext only after the durable audit event commits.
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key_version, data_key_id, encrypted_key]
+              properties:
+                key_version: { type: integer, minimum: 1 }
+                data_key_id: { type: string }
+                encrypted_key: { type: string, format: byte }
+      responses:
+        '200': { description: Plaintext DEK as base64 bytes, content: { application/json: { schema: { type: object, required: [plaintext_key], properties: { plaintext_key: { type: string, format: byte } } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/Unavailable' }
@@ -1151,6 +1354,57 @@ components:
             properties:
               duration_seconds: { type: integer, minimum: 0, maximum: 86400, default: 3600, description: Zero or omission uses the one-hour default; minimum nonzero duration is 60 seconds. }
   schemas:
+    CreateKMSKeyRequest:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string, pattern: '^[A-Za-z][A-Za-z0-9._-]{0,127}$' }
+    KMSKeyStatusRequest:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties:
+        status: { type: string, enum: [enabled, disabled] }
+    KMSEncryptRequest:
+      type: object
+      required: [plaintext]
+      additionalProperties: false
+      properties:
+        plaintext: { type: string, format: byte, description: Plaintext bytes encoded as base64; maximum decoded length 1 MiB. }
+        context: { type: string, maxLength: 1024, description: Optional authenticated context that must match during decryption. }
+    KMSEnvelope:
+      type: object
+      required: [format_version, algorithm, key_id, key_version, nonce, ciphertext]
+      properties:
+        format_version: { type: integer, const: 1 }
+        algorithm: { type: string, const: AES-256-GCM }
+        key_id: { type: string }
+        key_version: { type: integer, minimum: 1 }
+        nonce: { type: string, format: byte }
+        ciphertext: { type: string, format: byte }
+        context: { type: string, maxLength: 1024 }
+    KMSDataKey:
+      type: object
+      required: [key_id, key_version, plaintext_key, encrypted_key, data_key_id]
+      properties:
+        key_id: { type: string }
+        key_version: { type: integer, minimum: 1 }
+        plaintext_key: { type: string, format: byte, description: Returned once; keep in memory only. }
+        encrypted_key: { type: string, format: byte }
+        data_key_id: { type: string }
+    KMSKey:
+      type: object
+      required: [id, organization_id, project_id, name, status, active_version, created_at, updated_at]
+      properties:
+        id: { type: string }
+        organization_id: { type: string }
+        project_id: { type: string }
+        name: { type: string }
+        status: { type: string, enum: [enabled, disabled, destroyed] }
+        active_version: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     ObservabilityOverview:
       type: object
       required: [sampled_at, api, components, pools, rotation, worker_telemetry_available, active_alerts]

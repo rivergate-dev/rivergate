@@ -12,6 +12,7 @@ const (
 	ManagePolicy   Action = "policy.manage"
 	ReadAudit      Action = "audit.read"
 	ManageKeys     Action = "key.manage"
+	UseKeys        Action = "key.use"
 	ManageOrg      Action = "organization.manage"
 	ManageIdentity Action = "identity.manage"
 )
@@ -23,6 +24,8 @@ const (
 	SecretReader Role = "secret_reader"
 	Auditor      Role = "auditor"
 	Operator     Role = "operator"
+	// KeyUser is a scoped policy role for cryptographic operations only.
+	KeyUser Role = "key_user"
 	// Machine is an organization-membership marker only. It intentionally grants
 	// no action; machine principals need separate scoped policy bindings.
 	Machine     Role = "machine"
@@ -42,12 +45,14 @@ func Allows(role Role, action Action) bool {
 	switch role {
 	case Owner:
 		return action == ReadMetadata || action == ReadValue || action == WriteSecret ||
-			action == ManagePolicy || action == ReadAudit || action == ManageKeys || action == ManageOrg
+			action == ManagePolicy || action == ReadAudit || action == ManageKeys || action == UseKeys || action == ManageOrg
 	case Admin:
 		return action == ReadMetadata || action == ReadValue || action == WriteSecret ||
 			action == ManagePolicy || action == ReadAudit || action == ManageOrg
 	case Developer:
 		return action == ReadMetadata || action == WriteSecret
+	case KeyUser:
+		return action == UseKeys
 	case SecretReader:
 		return action == ReadMetadata || action == ReadValue
 	case Auditor:

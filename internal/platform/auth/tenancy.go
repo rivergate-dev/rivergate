@@ -383,5 +383,5 @@ func validTenantRole(role authorization.Role) bool {
 }
 
 func validPolicyRole(role authorization.Role) bool {
-	return validTenantRole(role) && role != authorization.Machine
+	return role == authorization.KeyUser || (validTenantRole(role) && role != authorization.Machine)
 }

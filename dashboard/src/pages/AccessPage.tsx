@@ -107,7 +107,7 @@ export function AccessPage({ organization }: { organization: Organization | null
           </div>
           <form className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto_auto]" onSubmit={grantPolicy}>
             <label className="grid gap-1 text-xs text-muted">Principal ID<input className="rounded-lg border border-line-strong bg-bg px-3 py-2 text-sm text-text" onChange={(event) => setPolicyPrincipal(event.target.value)} required value={policyPrincipal} /></label>
-            <label className="grid gap-1 text-xs text-muted">Role<select className="rounded-lg border border-line-strong bg-bg px-3 py-2 text-sm text-text" onChange={(event) => setPolicyRole(event.target.value)} value={policyRole}>{["owner", "admin", "developer", "secret_reader", "auditor", "operator"].map((role) => <option key={role}>{role}</option>)}</select></label>
+            <label className="grid gap-1 text-xs text-muted">Role<select className="rounded-lg border border-line-strong bg-bg px-3 py-2 text-sm text-text" onChange={(event) => setPolicyRole(event.target.value)} value={policyRole}>{["owner", "admin", "developer", "secret_reader", "auditor", "operator", "key_user"].map((role) => <option key={role}>{role}</option>)}</select></label>
             <button className="self-end rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-accent-ink disabled:opacity-50" disabled={busy || !scopeID.trim()} type="submit">Grant policy</button>
           </form>
           <Failure error={policies.error} />

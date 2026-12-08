@@ -78,7 +78,15 @@ if err != nil {
 _ = value // Do not log or persist this value.
 ```
 
-The public `Client.Do` method supports every documented route. Typed helpers cover organization/project/environment lists, secret listing, secret creation and update, version history, rollback, and explicit value retrieval. `APIError` exposes HTTP status, stable code, safe message and request ID. The SDK holds the token in memory only; callers choose their own credential storage. Values returned by `GetSecretValue` are plaintext in process memory; Go strings cannot be reliably erased. Do not log or persist them, and clear byte slices derived by callers when practical.
+The public `Client.Do` method supports every documented route. Typed helpers cover organization/project/environment lists, secret listing, secret creation and update, version history, rollback, explicit value retrieval, and project KMS operations. `APIError` exposes HTTP status, stable code, safe message and request ID. The SDK holds the token in memory only; callers choose their own credential storage. Values returned by `GetSecretValue`, `DecryptKMS`, `GenerateKMSDataKey`, and `DecryptKMSDataKey` are plaintext in process memory. Go strings cannot be reliably erased; clear byte slices when practical, and never log or persist plaintext keys or decrypted values.
+
+### Project KMS keys
+
+Create and list named keys under a project with `POST` and `GET /api/v1/organizations/{organization}/projects/{project}/kms/keys`. Key management requires the `key.manage` permission. A key is generated in Rivergate and wrapped by the project's active key before storage. PostgreSQL holds key metadata and wrapped key versions only. `POST .../keys/{key}/rotate` creates a new active version and retains prior versions for decrypting older envelopes. `PUT .../keys/{key}` accepts `{"status":"disabled"}` or `{"status":"enabled"}`. A disabled key cannot encrypt or decrypt. `DELETE .../keys/{key}` requires prior disablement and irreversibly clears all wrapped versions while retaining tombstone metadata.
+
+Encrypt and decrypt use AES-256-GCM. `POST .../keys/{key}/encrypt` accepts plaintext as a base64-encoded JSON byte field and an optional authenticated `context`; the returned envelope includes the format, algorithm, key version, nonce and ciphertext. Decrypt requires the complete envelope and returns plaintext as base64 bytes. The context must match exactly because it is authenticated as additional data. A `key_user` policy binding at the project scope grants `key.use` for encryption, decryption and data-key operations; it does not grant secret reads or key management. Successful decrypt and unwrap responses are withheld unless the corresponding audit event commits.
+
+`POST .../keys/{key}/data-keys` returns a fresh 256-bit plaintext DEK once and a wrapped copy. Store only the wrapped copy with your ciphertext; clear the plaintext key after use. `POST .../keys/{key}/data-keys/decrypt` unwraps a previously generated DEK using its key version and identifier. Rotated key versions remain usable while the key is enabled. The ANUBIS KMS API currently uses Rivergate's internal project-key hierarchy; native AWS KMS, Google Cloud KMS and Azure Key Vault providers are not configured by this API implementation.
 
 ## CLI
 
@@ -104,7 +112,7 @@ cat secret-request.json | ../rivergate-cli/bin/rivergate request --body-file - P
   /api/v1/organizations/ORG_ID/projects/PROJECT_ID/environments/ENV_ID/secrets
 ```
 
-The current CLI includes convenience commands for authentication status, organization/project/environment listing, secret listing and explicit secret retrieval. It does not yet provide dedicated subcommands for every create/update/rollback/admin operation. The generic `request` command accepts GET, POST, PUT and DELETE for the public API routes and prints JSON responses to stdout. Treat output from explicit secret value reads as sensitive.
+The CLI includes convenience commands for authentication status, organization/project/environment listing, secret listing and retrieval, and project KMS key management and crypto operations. `rivergate kms encrypt` reads plaintext from stdin; `rivergate kms decrypt` reads an envelope from stdin and writes plaintext bytes to stdout. `rivergate kms data-key` prints a one-time plaintext DEK alongside its wrapped form, so protect its output. The generic `request` command accepts GET, POST, PUT and DELETE for other public API routes and prints JSON responses to stdout. Treat secret values, plaintext KMS results and generated keys as sensitive.
 
 ## Authentication and access errors
 

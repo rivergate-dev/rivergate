@@ -118,8 +118,9 @@ func (s *Service) StartProjectKeyRotation(ctx context.Context, organizationID, p
 	}); err != nil {
 		return RotationJob{}, err
 	}
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM secret_versions
-		WHERE organization_id=$1 AND project_id=$2 AND project_key_id=$3 AND project_key_version=$4`,
+	if err := tx.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM secret_versions WHERE organization_id=$1 AND project_id=$2 AND project_key_id=$3 AND project_key_version=$4) +
+		(SELECT count(*) FROM anubis_kms_key_versions WHERE organization_id=$1 AND project_id=$2 AND project_key_id=$3 AND project_key_version=$4 AND status<>'destroyed')`,
 		organizationID, projectID, oldKey.Reference.ID, oldKey.Reference.Version).Scan(&job.Total); err != nil {
 		return RotationJob{}, errors.New("count project key rotation records")
 	}
@@ -191,10 +192,11 @@ func (s *Service) processProjectKeyRotationBatch(ctx context.Context, organizati
 	}
 	defer rollbackOnError(tx, &resultErr)
 	var job RotationJob
-	var cursorEnvironment, cursorSecret, requestID string
-	var cursorVersion int
+	var cursorEnvironment, cursorSecret, cursorKind, cursorKMSKeyID, requestID string
+	var cursorVersion, cursorKMSVersion int
 	query := `SELECT job_id, organization_id, project_id, from_key_id, from_key_version,
-		to_key_id, to_key_version, cursor_environment_id, cursor_secret_id, cursor_version_number,
+		to_key_id, to_key_version, cursor_kind, cursor_environment_id, cursor_secret_id, cursor_version_number,
+		cursor_kms_key_id, cursor_kms_version,
 		processed_count, total_count, request_id
 		FROM project_key_rotation_jobs WHERE status='running'`
 	args := []any{}
@@ -205,7 +207,8 @@ func (s *Service) processProjectKeyRotationBatch(ctx context.Context, organizati
 	query += ` ORDER BY created_at, job_id LIMIT 1 FOR UPDATE SKIP LOCKED`
 	err = tx.QueryRow(ctx, query, args...).Scan(
 		&job.ID, &job.OrganizationID, &job.ProjectID, &job.FromKeyID, &job.FromKeyVersion,
-		&job.ToKeyID, &job.ToKeyVersion, &cursorEnvironment, &cursorSecret, &cursorVersion,
+		&job.ToKeyID, &job.ToKeyVersion, &cursorKind, &cursorEnvironment, &cursorSecret, &cursorVersion,
+		&cursorKMSKeyID, &cursorKMSVersion,
 		&job.Processed, &job.Total, &requestID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if err := tx.Commit(ctx); err != nil {
@@ -226,15 +229,6 @@ func (s *Service) processProjectKeyRotationBatch(ctx context.Context, organizati
 		return true, err
 	}
 	defer clear(newKey)
-	rows, err := tx.Query(ctx, `SELECT environment_id, secret_id, version_number, dek_id, dek_version, wrapped_dek FROM secret_versions
-		WHERE organization_id=$1 AND project_id=$2 AND project_key_id=$3 AND project_key_version=$4
-		AND (environment_id, secret_id, version_number) > ($5,$6,$7)
-		ORDER BY environment_id, secret_id, version_number LIMIT $8 FOR UPDATE`,
-		job.OrganizationID, job.ProjectID, job.FromKeyID, job.FromKeyVersion,
-		cursorEnvironment, cursorSecret, cursorVersion, projectKeyRotationBatchSize)
-	if err != nil {
-		return true, errors.New("select project key rotation records")
-	}
 	type encryptedDEK struct {
 		environmentID string
 		secretID      string
@@ -244,65 +238,147 @@ func (s *Service) processProjectKeyRotationBatch(ctx context.Context, organizati
 		wrapped       []byte
 	}
 	items := make([]encryptedDEK, 0, projectKeyRotationBatchSize)
-	for rows.Next() {
-		var item encryptedDEK
-		if err := rows.Scan(&item.environmentID, &item.secretID, &item.versionNumber,
-			&item.dekID, &item.dekVer, &item.wrapped); err != nil {
-			rows.Close()
+	if cursorKind == "secrets" {
+		rows, err := tx.Query(ctx, `SELECT environment_id, secret_id, version_number, dek_id, dek_version, wrapped_dek FROM secret_versions
+		WHERE organization_id=$1 AND project_id=$2 AND project_key_id=$3 AND project_key_version=$4
+		AND (environment_id, secret_id, version_number) > ($5,$6,$7)
+		ORDER BY environment_id, secret_id, version_number LIMIT $8 FOR UPDATE`,
+			job.OrganizationID, job.ProjectID, job.FromKeyID, job.FromKeyVersion,
+			cursorEnvironment, cursorSecret, cursorVersion, projectKeyRotationBatchSize)
+		if err != nil {
+			return true, errors.New("select project key rotation records")
+		}
+		for rows.Next() {
+			var item encryptedDEK
+			if err := rows.Scan(&item.environmentID, &item.secretID, &item.versionNumber,
+				&item.dekID, &item.dekVer, &item.wrapped); err != nil {
+				rows.Close()
+				return true, errors.New("read project key rotation records")
+			}
+			item.wrapped = append([]byte(nil), item.wrapped...)
+			items = append(items, item)
+		}
+		rowsErr := rows.Err()
+		rows.Close()
+		if rowsErr != nil {
 			return true, errors.New("read project key rotation records")
 		}
-		item.wrapped = append([]byte(nil), item.wrapped...)
-		items = append(items, item)
-	}
-	rowsErr := rows.Err()
-	rows.Close()
-	if rowsErr != nil {
-		return true, errors.New("read project key rotation records")
-	}
-	for _, item := range items {
-		oldContext := cryptography.KeyWrapContext{
-			OrganizationID: job.OrganizationID, ProjectID: job.ProjectID,
-			ParentKeyID: job.FromKeyID, ParentKeyVersion: job.FromKeyVersion,
-			ChildKeyID: item.dekID, ChildKeyVersion: item.dekVer, Purpose: "secret-version-dek",
-		}
-		dek, err := cryptography.UnwrapKey(oldKey, item.wrapped, oldContext)
-		clear(item.wrapped)
-		if err != nil || len(dek) != cryptography.AES256KeySize {
+		for _, item := range items {
+			oldContext := cryptography.KeyWrapContext{
+				OrganizationID: job.OrganizationID, ProjectID: job.ProjectID,
+				ParentKeyID: job.FromKeyID, ParentKeyVersion: job.FromKeyVersion,
+				ChildKeyID: item.dekID, ChildKeyVersion: item.dekVer, Purpose: "secret-version-dek",
+			}
+			dek, err := cryptography.UnwrapKey(oldKey, item.wrapped, oldContext)
+			clear(item.wrapped)
+			if err != nil || len(dek) != cryptography.AES256KeySize {
+				clear(dek)
+				return true, ErrKeyUnavailable
+			}
+			newContext := oldContext
+			newContext.ParentKeyID, newContext.ParentKeyVersion = job.ToKeyID, job.ToKeyVersion
+			wrapped, err := cryptography.WrapKey(newKey, dek, newContext)
 			clear(dek)
-			return true, ErrKeyUnavailable
-		}
-		newContext := oldContext
-		newContext.ParentKeyID, newContext.ParentKeyVersion = job.ToKeyID, job.ToKeyVersion
-		wrapped, err := cryptography.WrapKey(newKey, dek, newContext)
-		clear(dek)
-		if err != nil {
-			return true, errors.New("rewrap project data encryption key")
-		}
-		command, err := tx.Exec(ctx, `UPDATE secret_versions SET project_key_id=$1, project_key_version=$2, wrapped_dek=$3
+			if err != nil {
+				return true, errors.New("rewrap project data encryption key")
+			}
+			command, err := tx.Exec(ctx, `UPDATE secret_versions SET project_key_id=$1, project_key_version=$2, wrapped_dek=$3
 			WHERE organization_id=$4 AND project_id=$5 AND environment_id=$6 AND secret_id=$7 AND version_number=$8
 			AND project_key_id=$9 AND project_key_version=$10`,
-			job.ToKeyID, job.ToKeyVersion, wrapped, job.OrganizationID, job.ProjectID,
-			item.environmentID, item.secretID, item.versionNumber, job.FromKeyID, job.FromKeyVersion)
-		clear(wrapped)
-		if err != nil || command.RowsAffected() != 1 {
-			return true, errors.New("persist rewrapped project data encryption key")
+				job.ToKeyID, job.ToKeyVersion, wrapped, job.OrganizationID, job.ProjectID,
+				item.environmentID, item.secretID, item.versionNumber, job.FromKeyID, job.FromKeyVersion)
+			clear(wrapped)
+			if err != nil || command.RowsAffected() != 1 {
+				return true, errors.New("persist rewrapped project data encryption key")
+			}
+			cursorEnvironment, cursorSecret, cursorVersion = item.environmentID, item.secretID, item.versionNumber
 		}
-		cursorEnvironment, cursorSecret, cursorVersion = item.environmentID, item.secretID, item.versionNumber
 	}
-	var remaining int64
+	var remainingSecrets int64
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM secret_versions WHERE organization_id=$1
 		AND project_id=$2 AND project_key_id=$3 AND project_key_version=$4`,
-		job.OrganizationID, job.ProjectID, job.FromKeyID, job.FromKeyVersion).Scan(&remaining); err != nil {
-		return true, errors.New("verify project key rotation progress")
+		job.OrganizationID, job.ProjectID, job.FromKeyID, job.FromKeyVersion).Scan(&remainingSecrets); err != nil {
+		return true, errors.New("verify project key rotation secret progress")
 	}
+	if cursorKind == "secrets" && remainingSecrets == 0 {
+		cursorKind, cursorKMSKeyID, cursorKMSVersion = "kms", "", 0
+	}
+	if cursorKind == "secrets" && len(items) == 0 && remainingSecrets > 0 {
+		// Restart a stale secret cursor after independent restore or metadata repair.
+		cursorEnvironment, cursorSecret, cursorVersion = "", "", 0
+	}
+	kmsProcessedCount := 0
+	if cursorKind == "kms" && len(items) < projectKeyRotationBatchSize {
+		limit := projectKeyRotationBatchSize - len(items)
+		rows, err := tx.Query(ctx, `SELECT key_id,version,wrapped_key FROM anubis_kms_key_versions
+			WHERE organization_id=$1 AND project_id=$2 AND project_key_id=$3 AND project_key_version=$4
+			AND status<>'destroyed' AND (key_id,version)>($5,$6)
+			ORDER BY key_id,version LIMIT $7 FOR UPDATE`, job.OrganizationID, job.ProjectID,
+			job.FromKeyID, job.FromKeyVersion, cursorKMSKeyID, cursorKMSVersion, limit)
+		if err != nil {
+			return true, errors.New("select project KMS key rotation records")
+		}
+		type wrappedKMSKey struct {
+			keyID   string
+			version uint32
+			wrapped []byte
+		}
+		kmsItems := make([]wrappedKMSKey, 0, limit)
+		for rows.Next() {
+			var item wrappedKMSKey
+			if err := rows.Scan(&item.keyID, &item.version, &item.wrapped); err != nil {
+				rows.Close()
+				return true, errors.New("read project KMS key rotation records")
+			}
+			item.wrapped = append([]byte(nil), item.wrapped...)
+			kmsItems = append(kmsItems, item)
+		}
+		rowsErr := rows.Err()
+		rows.Close()
+		if rowsErr != nil {
+			return true, errors.New("read project KMS key rotation records")
+		}
+		for _, item := range kmsItems {
+			oldContext := cryptography.KeyWrapContext{OrganizationID: job.OrganizationID, ProjectID: job.ProjectID,
+				ParentKeyID: job.FromKeyID, ParentKeyVersion: job.FromKeyVersion,
+				ChildKeyID: item.keyID, ChildKeyVersion: item.version, Purpose: "anubis-kms-key"}
+			material, err := cryptography.UnwrapKey(oldKey, item.wrapped, oldContext)
+			clear(item.wrapped)
+			if err != nil || len(material) != cryptography.AES256KeySize {
+				clear(material)
+				return true, ErrKeyUnavailable
+			}
+			newContext := oldContext
+			newContext.ParentKeyID, newContext.ParentKeyVersion = job.ToKeyID, job.ToKeyVersion
+			wrapped, err := cryptography.WrapKey(newKey, material, newContext)
+			clear(material)
+			if err != nil {
+				return true, errors.New("rewrap customer-managed KMS key")
+			}
+			command, err := tx.Exec(ctx, `UPDATE anubis_kms_key_versions SET project_key_id=$1,project_key_version=$2,wrapped_key=$3
+				WHERE key_id=$4 AND version=$5 AND project_key_id=$6 AND project_key_version=$7`,
+				job.ToKeyID, job.ToKeyVersion, wrapped, item.keyID, item.version, job.FromKeyID, job.FromKeyVersion)
+			clear(wrapped)
+			if err != nil || command.RowsAffected() != 1 {
+				return true, errors.New("persist rewrapped customer-managed KMS key")
+			}
+			cursorKMSKeyID, cursorKMSVersion = item.keyID, int(item.version)
+		}
+		kmsProcessedCount = len(kmsItems)
+	}
+	var remainingKMS, remaining int64
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM anubis_kms_key_versions WHERE organization_id=$1
+		AND project_id=$2 AND project_key_id=$3 AND project_key_version=$4 AND status<>'destroyed'`,
+		job.OrganizationID, job.ProjectID, job.FromKeyID, job.FromKeyVersion).Scan(&remainingKMS); err != nil {
+		return true, errors.New("verify project KMS key rotation progress")
+	}
+	remaining = remainingSecrets + remainingKMS
 	if remaining > job.Total {
 		return true, errors.New("project key rotation remaining count exceeds its starting total")
 	}
 	completed := remaining == 0
-	if len(items) == 0 && remaining > 0 {
-		// If progress metadata was restored independently or edited, restart the
-		// cursor rather than leaving old-key records permanently unreachable.
-		cursorEnvironment, cursorSecret, cursorVersion = "", "", 0
+	if cursorKind == "kms" && kmsProcessedCount == 0 && remainingKMS > 0 {
+		cursorKMSKeyID, cursorKMSVersion = "", 0
 	}
 	processed := job.Total - remaining
 	job.Status = "running"
@@ -313,10 +389,11 @@ func (s *Service) processProjectKeyRotationBatch(ctx context.Context, organizati
 	if completed {
 		completedAt = time.Now().UTC()
 	}
-	if _, err := tx.Exec(ctx, `UPDATE project_key_rotation_jobs SET status=$1, cursor_environment_id=$2,
-		cursor_secret_id=$3, cursor_version_number=$4, processed_count=$5,
-		updated_at=now(), completed_at=$6 WHERE job_id=$7`,
-		job.Status, cursorEnvironment, cursorSecret, cursorVersion, processed, completedAt, job.ID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE project_key_rotation_jobs SET status=$1,cursor_kind=$2,cursor_environment_id=$3,
+		cursor_secret_id=$4,cursor_version_number=$5,cursor_kms_key_id=$6,cursor_kms_version=$7,
+		processed_count=$8,updated_at=now(),completed_at=$9 WHERE job_id=$10`,
+		job.Status, cursorKind, cursorEnvironment, cursorSecret, cursorVersion, cursorKMSKeyID, cursorKMSVersion,
+		processed, completedAt, job.ID); err != nil {
 		return true, errors.New("persist project key rotation progress")
 	}
 	action := "key.project.rotate.progress"

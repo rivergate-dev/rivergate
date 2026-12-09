@@ -1786,6 +1786,7 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 128 }
         common_name: { type: string, minLength: 1, maxLength: 255 }
+        key_algorithm: { type: string, enum: [ECDSA_P256, ML_DSA_44, ML_DSA_65, ML_DSA_87], default: ECDSA_P256, description: Signing algorithm for the new CA key. ML-DSA certificates require compatible clients. }
         validity_days: { type: integer, minimum: 1, maximum: 3650 }
         path_length: { type: [integer, 'null'], minimum: 0, maximum: 8 }
         policy: { $ref: '#/components/schemas/HORUSPolicy' }
@@ -1831,6 +1832,7 @@ components:
         parent_ca_id: { type: string }
         name: { type: string }
         type: { type: string, enum: [root, intermediate, external] }
+        key_algorithm: { type: string, enum: [external, ECDSA_P256, ML_DSA_44, ML_DSA_65, ML_DSA_87] }
         certificate_pem: { type: string }
         certificate_chain_pem: { type: string, description: PEM certificates ordered from this CA certificate through its parent chain. }
         path_length: { type: integer, minimum: 0 }

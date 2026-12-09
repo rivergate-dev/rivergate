@@ -222,6 +222,7 @@ function AuthoritiesPanel({ base, authorities, certificates, loading, failed, on
     const allowedEmailDomains = splitList(data.get("allowed_email_domains"));
     const body = {
       name: String(data.get("name")), common_name: String(data.get("common_name")),
+      key_algorithm: String(data.get("key_algorithm")),
       validity_days: Number(data.get("validity_days")),
       path_length: data.get("path_length") === "" ? null : Number(data.get("path_length")),
       policy: {
@@ -271,11 +272,11 @@ function AuthoritiesPanel({ base, authorities, certificates, loading, failed, on
     <div className="grid content-start gap-5">
       <Card>
         <CardHeader title="CA hierarchy" description="Root and intermediate CA keys remain protected by ANUBIS. External CA imports contain public certificates only." action={<span className="inline-flex items-center gap-1 text-[11px] text-accent-text"><ShieldCheck className="size-3.5" />No key export</span>} />
-        {loading ? <p className="text-sm text-dim">Loading certificate authorities…</p> : authorities.length === 0 && !failed ? <EmptyState title="No certificate authorities" detail="Create a root CA or import an external CA certificate to start a trust hierarchy." /> : authorities.length > 0 && <div className="overflow-x-auto"><table className="w-full min-w-[620px] text-left text-xs"><thead className="text-[10px] uppercase tracking-wide text-dim"><tr><th className="pb-2">Authority</th><th className="pb-2">Type</th><th className="pb-2">Status</th><th className="pb-2">Parent</th></tr></thead><tbody className="divide-y divide-line">{authorities.map((ca) => <tr className="cursor-pointer hover:bg-surface-2/60" key={ca.id} onClick={() => setSelectedCAID(ca.id)}><td className="py-3 pr-3"><p className="font-medium text-text">{ca.name}</p><p className="mt-1 font-mono text-[10px] text-dim">{ca.id}</p></td><td className="py-3 pr-3 capitalize text-muted">{ca.type}</td><td className="py-3 pr-3"><StatusPill tone={toneForStatus(ca.status)}>{ca.status}</StatusPill></td><td className="py-3 font-mono text-[10px] text-dim">{ca.parent_ca_id || "—"}</td></tr>)}</tbody></table></div>}
+        {loading ? <p className="text-sm text-dim">Loading certificate authorities…</p> : authorities.length === 0 && !failed ? <EmptyState title="No certificate authorities" detail="Create a root CA or import an external CA certificate to start a trust hierarchy." /> : authorities.length > 0 && <div className="overflow-x-auto"><table className="w-full min-w-[720px] text-left text-xs"><thead className="text-[10px] uppercase tracking-wide text-dim"><tr><th className="pb-2">Authority</th><th className="pb-2">Type</th><th className="pb-2">Signing algorithm</th><th className="pb-2">Status</th><th className="pb-2">Parent</th></tr></thead><tbody className="divide-y divide-line">{authorities.map((ca) => <tr className="cursor-pointer hover:bg-surface-2/60" key={ca.id} onClick={() => setSelectedCAID(ca.id)}><td className="py-3 pr-3"><p className="font-medium text-text">{ca.name}</p><p className="mt-1 font-mono text-[10px] text-dim">{ca.id}</p></td><td className="py-3 pr-3 capitalize text-muted">{ca.type}</td><td className="py-3 pr-3 font-mono text-[10px] text-muted">{ca.key_algorithm || "external"}</td><td className="py-3 pr-3"><StatusPill tone={toneForStatus(ca.status)}>{ca.status}</StatusPill></td><td className="py-3 font-mono text-[10px] text-dim">{ca.parent_ca_id || "—"}</td></tr>)}</tbody></table></div>}
         <ErrorMessage error={error} />
       </Card>
       {selected && <Card>
-        <CardHeader title={selected.name} description={`${selected.type} · ${selected.id}`} action={<StatusPill tone={toneForStatus(selected.status)}>{selected.status}</StatusPill>} />
+        <CardHeader title={selected.name} description={`${selected.type} · ${selected.key_algorithm || "external"} · ${selected.id}`} action={<StatusPill tone={toneForStatus(selected.status)}>{selected.status}</StatusPill>} />
         <div className="flex flex-wrap gap-2">
           {selected.type !== "external" && selected.status !== "destroyed" && <Button onClick={() => void setStatus(selected)}>{selected.status === "active" ? "Disable issuance" : "Enable issuance"}</Button>}
           {selected.type !== "external" && selected.status !== "destroyed" && <Button onClick={() => void destroy(selected)} variant="secondary">Destroy key</Button>}
@@ -290,6 +291,7 @@ function AuthoritiesPanel({ base, authorities, certificates, loading, failed, on
           <label className="grid gap-1.5 text-xs text-muted">Parent CA for intermediate<select className="rounded-lg border border-line-strong bg-bg px-3 py-2.5 text-sm text-text" defaultValue="" name="parent_ca_id"><option value="">Select active parent</option>{parents.map((ca) => <option key={ca.id} value={ca.id}>{ca.name} · {ca.type}</option>)}</select></label>
           <Field label="Name" name="name" required placeholder="payments-root" />
           <Field label="Common name" name="common_name" required placeholder="Payments Root CA" />
+          <label className="grid gap-1.5 text-xs text-muted">CA signing algorithm<select className="rounded-lg border border-line-strong bg-bg px-3 py-2.5 text-sm text-text" defaultValue="ECDSA_P256" name="key_algorithm"><option value="ECDSA_P256">ECDSA P-256 · broad compatibility</option><option value="ML_DSA_44">ML-DSA-44 · post-quantum</option><option value="ML_DSA_65">ML-DSA-65 · post-quantum</option><option value="ML_DSA_87">ML-DSA-87 · post-quantum</option></select></label>
           <Field label="CA validity in days" name="validity_days" type="number" min={1} max={3650} defaultValue={3650} required />
           <Field label="Maximum leaf validity in days" name="max_validity_days" type="number" min={1} max={397} defaultValue={90} required />
           <Field label="Path length (blank means unconstrained)" name="path_length" type="number" min={0} max={8} />

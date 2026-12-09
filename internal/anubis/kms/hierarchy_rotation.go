@@ -130,7 +130,8 @@ func (s *Service) StartOrganizationKEKRotation(ctx context.Context, organization
 	var total int64
 	if err := tx.QueryRow(ctx, `SELECT
 		(SELECT count(*) FROM key_records WHERE organization_id=$1 AND key_type='project_key' AND status<>'revoked' AND parent_key_id=$2 AND parent_key_version=$3) +
-		(SELECT count(*) FROM dynamic_credential_providers WHERE organization_id=$1 AND organization_key_id=$2 AND organization_key_version=$3)`,
+		(SELECT count(*) FROM dynamic_credential_providers WHERE organization_id=$1 AND organization_key_id=$2 AND organization_key_version=$3) +
+		(SELECT count(*) FROM secret_versions WHERE organization_id=$1 AND kem_seed_key_type='organization_kek' AND kem_seed_key_id=$2 AND kem_seed_key_version=$3)`,
 		organizationID, oldKey.Reference.ID, oldKey.Reference.Version).Scan(&total); err != nil {
 		return HierarchyRotationJob{}, errors.New("count organization key references")
 	}
@@ -288,7 +289,9 @@ func (s *Service) ProcessKeyHierarchyRotationBatch(ctx context.Context) (worked 
 			SELECT 1 FROM key_records WHERE organization_id=$1 AND key_type='project_key' AND status<>'revoked'
 				AND parent_key_id=$2 AND parent_key_version=$3) OR EXISTS(
 			SELECT 1 FROM dynamic_credential_providers WHERE organization_id=$1
-				AND organization_key_id=$2 AND organization_key_version=$3)`,
+				AND organization_key_id=$2 AND organization_key_version=$3) OR EXISTS(
+			SELECT 1 FROM secret_versions WHERE organization_id=$1 AND kem_seed_key_type='organization_kek'
+				AND kem_seed_key_id=$2 AND kem_seed_key_version=$3)`,
 			job.OrganizationID, job.FromKeyID, job.FromKeyVersion).Scan(&remaining)
 	}
 	if err != nil {
@@ -428,6 +431,58 @@ func (s *Service) rewrapOrganizationReferences(ctx context.Context, tx pgx.Tx, j
 	}
 	defer clear(newKey)
 	processed := int64(0)
+	type wrappedSeedRecord struct {
+		projectID, environmentID, secretID, dekID string
+		versionNumber                             int
+		wrapped                                   []byte
+	}
+	var seeds []wrappedSeedRecord
+	seedRows, err := tx.Query(ctx, `SELECT project_id,environment_id,secret_id,version_number,dek_id,wrapped_kem_seed
+		FROM secret_versions WHERE organization_id=$1 AND kem_seed_key_type='organization_kek'
+		AND kem_seed_key_id=$2 AND kem_seed_key_version=$3
+		ORDER BY project_id,environment_id,secret_id,version_number LIMIT $4 FOR UPDATE`,
+		job.OrganizationID, oldRef.ID, oldRef.Version, hierarchyRotationBatchSize)
+	if err != nil {
+		return 0, errors.New("read ML-KEM seeds during organization rotation")
+	}
+	for seedRows.Next() {
+		var item wrappedSeedRecord
+		if err := seedRows.Scan(&item.projectID, &item.environmentID, &item.secretID, &item.versionNumber,
+			&item.dekID, &item.wrapped); err != nil {
+			seedRows.Close()
+			return 0, errors.New("read ML-KEM seed during organization rotation")
+		}
+		seeds = append(seeds, item)
+	}
+	seedRows.Close()
+	if seedRows.Err() != nil {
+		return 0, errors.New("read ML-KEM seeds during organization rotation")
+	}
+	for _, item := range seeds {
+		wrapContext := cryptography.KeyWrapContext{OrganizationID: job.OrganizationID, ProjectID: item.projectID,
+			ParentKeyID: oldRef.ID, ParentKeyVersion: oldRef.Version,
+			ChildKeyID: "mlkem768-" + item.dekID, ChildKeyVersion: 1, Purpose: "secret-version-mlkem768-seed-v1"}
+		seed, err := cryptography.UnwrapKey(oldKey, item.wrapped, wrapContext)
+		if err != nil {
+			return processed, errors.New("unwrap ML-KEM seed during organization rotation")
+		}
+		newCtx := wrapContext
+		newCtx.ParentKeyID, newCtx.ParentKeyVersion = job.ToKeyID, job.ToKeyVersion
+		wrapped, wrapErr := cryptography.WrapKey(newKey, seed, newCtx)
+		clear(seed)
+		if wrapErr != nil {
+			return processed, errors.New("rewrap ML-KEM seed during organization rotation")
+		}
+		command, updateErr := tx.Exec(ctx, `UPDATE secret_versions SET wrapped_kem_seed=$1,kem_seed_key_id=$2,kem_seed_key_version=$3
+			WHERE organization_id=$4 AND project_id=$5 AND environment_id=$6 AND secret_id=$7 AND version_number=$8
+			AND kem_seed_key_type='organization_kek' AND kem_seed_key_id=$9 AND kem_seed_key_version=$10`,
+			wrapped, job.ToKeyID, job.ToKeyVersion, job.OrganizationID, item.projectID, item.environmentID,
+			item.secretID, item.versionNumber, oldRef.ID, oldRef.Version)
+		if updateErr != nil || command.RowsAffected() != 1 {
+			return processed, errors.New("persist organization-rotated ML-KEM seed")
+		}
+		processed++
+	}
 	var keys []KeyRecord
 	rows, err := tx.Query(ctx, `SELECT key_id,key_version,organization_id,COALESCE(project_id,''),key_type,status,
 		parent_key_id,parent_key_version,wrapped_key FROM key_records WHERE organization_id=$1 AND key_type='project_key'

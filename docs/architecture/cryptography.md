@@ -1,6 +1,6 @@
 # Cryptographic architecture
 
-**Status:** ANUBIS supports legacy format-v1 envelopes and format-v2 AES-256-GCM envelopes in classical, ML-KEM-768 post-quantum, and hybrid modes. New secret versions default to hybrid mode. The implementation uses Go's standard-library `crypto/mlkem`, versioned metadata and key-wrapping contexts, with project-key rotation rewrapping both the DEK protection and ML-KEM private seed as required. This design has not received an independent cryptographic review or security certification.
+**Status:** ANUBIS supports legacy format-v1 envelopes and format-v2 AES-256-GCM envelopes in classical, ML-KEM-768 post-quantum, and hybrid modes. New secret versions default to hybrid mode. New writes use crypto suite 2: the organization KEK protects each ML-KEM private seed, and hybrid mode applies separate project-key and KEM-derived authenticated wraps to the DEK. Suite 1 remains readable for migration compatibility. The design has not received an independent cryptographic review or security certification.
 
 ## Goals and limits
 
@@ -12,7 +12,7 @@ Each logical secret version gets a fresh random 32-byte DEK. Encrypt the seriali
 
 - format and AAD schema versions, crypto mode/suite, and key-wrap/KDF/KEM identifiers and versions;
 - cipher identifier (`AES-256-GCM` initially), nonce, ciphertext and GCM tag (tag may be encoded with ciphertext);
-- wrapped DEK, optional ML-KEM encapsulation ciphertext and project-key-wrapped ML-KEM private seed, project-key ID/version and organization/root provider key IDs/versions needed to resolve the hierarchy;
+- wrapped DEK, optional ML-KEM encapsulation ciphertext and protected ML-KEM private seed, seed-protector type/reference, project-key ID/version and organization/root provider key IDs/versions needed to resolve the hierarchy;
 - secret, environment, project and organization IDs plus secret version ID needed to reconstruct AAD;
 - creation metadata, never secret content.
 
@@ -57,16 +57,16 @@ The dynamic credential provider's encrypted DSN config follows the organization/
 Format-v2 supports three operator-selected modes through `ANUBIS_CRYPTO_MODE` (or Helm's `anubisCryptoMode`):
 
 - `classical`: AES-256-GCM encrypts the value and the project key wraps the DEK, matching the established symmetric hierarchy in a fully versioned format.
-- `post-quantum`: a fresh ML-KEM-768 keypair is created per envelope. The encapsulated shared secret feeds HKDF-SHA-256 to derive the DEK wrapping key. The private seed is wrapped under the project key; PostgreSQL stores only that wrapped seed and the public encapsulation ciphertext.
-- `hybrid` (default): HKDF-SHA-256 derives the wrapping key from the concatenation of the project key and the ML-KEM shared secret. Both inputs are required to recover the DEK. The combiner is a Rivergate construction and requires independent review before production security claims.
+- `post-quantum`: a fresh ML-KEM-768 keypair is created per envelope. The encapsulated shared secret feeds HKDF-SHA-256 to derive the DEK wrapping key. In suite 2, the organization KEK wraps the private seed; PostgreSQL stores only that wrapped seed and the public encapsulation ciphertext.
+- `hybrid` (default): suite 2 first wraps the DEK with the project key, then wraps that authenticated ciphertext with a key derived from the ML-KEM shared secret. Both independent authenticated unwraps must succeed to recover the DEK. This replaces suite 1's custom concatenation combiner. The suite 2 construction and key lifecycle still require independent cryptographic review before production security claims.
 
-In post-quantum and hybrid modes, the ML-KEM private seed is protected by the same project-key custody boundary. These modes do not provide independent protection if that project key is compromised; the KEM layer is an additional, versioned wrapping mechanism and must not be presented as protection from compromise of the full key hierarchy.
+In suite 2 post-quantum and hybrid modes, the ML-KEM private seed is protected by the organization KEK, which is a separate logical custody boundary from the project key. Project-key rotation leaves that seed wrap intact; organization-key rotation rewraps it and updates its reference. This does not protect against compromise of the organization's KEK or the Rivergate root provider.
 
 The data cipher remains AES-256-GCM in all modes. AES-256 is commonly described as retaining roughly 128-bit security against an idealized Grover search; no mode makes the whole product “quantum safe.” ML-KEM is standardized in NIST FIPS 203 and establishes a shared secret rather than encrypting arbitrary data. The implementation uses Go's standard-library `crypto/mlkem`; this is not a FIPS 140 validation of Rivergate's build or runtime. Check current NIST errata and implementation guidance as part of release review.
 
-ML-DSA and SLH-DSA (NIST FIPS 204/205) are signature schemes, not encryption schemes, and are not implemented here. HORUS X.509 issuance continues using its existing signing algorithms until a separately reviewed signature-agility design can account for client and ecosystem compatibility.
+HORUS can create root and intermediate CAs using ML-DSA-44, ML-DSA-65 or ML-DSA-87 as well as ECDSA P-256. Go 1.27's `crypto/x509` supports ML-DSA certificate signatures and public keys; ECDSA remains the default for broad client compatibility. OCSP response signing currently supports RSA and ECDSA keys, so ML-DSA CAs cannot sign OCSP responses through that path. SLH-DSA is not implemented: the standard X.509 signer path does not support it, so it needs a separate certificate and ecosystem compatibility design before HORUS can issue SLH-DSA chains. ML-DSA support is not a FIPS 140 validation claim.
 
-Format-v1 records remain decryptable. New writes use format v2 and the configured mode; the value is recorded per envelope, so changing the operator setting affects new writes only. Project-key rotation preserves the recorded mode and rewraps the private seed, and for hybrid envelopes also rewraps the DEK under a key derived from the new project key. This is key rewrapping, not ciphertext re-encryption. For older versions, rollback decrypts the stored envelope and creates a new version using the current configured mode.
+Format-v1 and crypto-suite-1 records remain decryptable. New writes use format v2, crypto suite 2, and the configured mode; changing the operator setting affects new writes only. Project-key rotation rewraps suite 1 seeds and updates the DEK's project-key wrap while preserving suite 2 organization-protected seeds; organization-key rotation rewraps suite 2 seeds. For suite 2 hybrid envelopes, project-key rotation updates the inner project-key wrap while preserving the outer KEM-derived wrap. This is key rewrapping, not ciphertext re-encryption. For older versions, rollback decrypts the stored envelope and creates a new version using the current configured mode.
 
 References: [Go `crypto/mlkem` API](https://pkg.go.dev/crypto/mlkem), [NIST FIPS 203](https://csrc.nist.gov/pubs/fips/203/final), [NIST FIPS 204](https://csrc.nist.gov/pubs/fips/204/final), [NIST FIPS 205](https://csrc.nist.gov/pubs/fips/205/final).
 

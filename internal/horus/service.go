@@ -77,6 +77,7 @@ type CA struct {
 	ParentCAID          string    `json:"parent_ca_id,omitempty"`
 	Name                string    `json:"name"`
 	Type                string    `json:"type"`
+	KeyAlgorithm        string    `json:"key_algorithm,omitempty"`
 	CertificatePEM      string    `json:"certificate_pem"`
 	CertificateChainPEM string    `json:"certificate_chain_pem,omitempty"`
 	PathLength          *int      `json:"path_length,omitempty"`
@@ -113,6 +114,7 @@ type Certificate struct {
 type CAInput struct {
 	Name         string `json:"name"`
 	CommonName   string `json:"common_name"`
+	KeyAlgorithm string `json:"key_algorithm,omitempty"`
 	ValidityDays int    `json:"validity_days"`
 	PathLength   *int   `json:"path_length"`
 	Policy       Policy `json:"policy"`
@@ -140,9 +142,11 @@ func (s *Service) ListCAs(ctx context.Context, org, project, principal string) (
 	} else if !allowed {
 		return nil, ErrForbidden
 	}
-	rows, err := s.pool.Query(ctx, `SELECT ca_id,organization_id,project_id,COALESCE(parent_ca_id,''),name,ca_type,
-		certificate_der,path_length,signing_policy,status,created_at FROM horus_certificate_authorities
-		WHERE organization_id=$1 AND project_id=$2 ORDER BY created_at DESC,ca_id`, org, project)
+	rows, err := s.pool.Query(ctx, `SELECT ca.ca_id,ca.organization_id,ca.project_id,COALESCE(ca.parent_ca_id,''),ca.name,ca.ca_type,
+		COALESCE(k.key_algorithm,'external'),ca.certificate_der,ca.path_length,ca.signing_policy,ca.status,ca.created_at
+		FROM horus_certificate_authorities ca LEFT JOIN anubis_certificate_signing_keys k
+		ON k.key_id=ca.key_id AND k.key_version=ca.key_version AND k.organization_id=ca.organization_id AND k.project_id=ca.project_id
+		WHERE ca.organization_id=$1 AND ca.project_id=$2 ORDER BY ca.created_at DESC,ca.ca_id`, org, project)
 	if err != nil {
 		return nil, ErrUnavailable
 	}
@@ -156,7 +160,7 @@ func (s *Service) ListCAs(ctx context.Context, org, project, principal string) (
 		var ca CA
 		var der, policy []byte
 		var pathLen *int
-		if err := rows.Scan(&ca.ID, &ca.OrganizationID, &ca.ProjectID, &ca.ParentCAID, &ca.Name, &ca.Type, &der, &pathLen, &policy, &ca.Status, &ca.CreatedAt); err != nil {
+		if err := rows.Scan(&ca.ID, &ca.OrganizationID, &ca.ProjectID, &ca.ParentCAID, &ca.Name, &ca.Type, &ca.KeyAlgorithm, &der, &pathLen, &policy, &ca.Status, &ca.CreatedAt); err != nil {
 			return nil, ErrUnavailable
 		}
 		ca.CertificatePEM = encodeCertPEM(der)
@@ -192,7 +196,8 @@ func (s *Service) CreateRoot(ctx context.Context, org, project string, input CAI
 		return CA{}, ErrForbidden
 	}
 	keyRef, der, err := s.signer.CreateRoot(ctx, org, project, signing.CAOptions{CommonName: input.CommonName,
-		Validity: time.Duration(input.ValidityDays) * 24 * time.Hour, PathLen: pathLength(input.PathLength), PathLenZero: input.PathLength != nil && *input.PathLength == 0}, signerActor(actor))
+		Validity: time.Duration(input.ValidityDays) * 24 * time.Hour, PathLen: pathLength(input.PathLength), PathLenZero: input.PathLength != nil && *input.PathLength == 0,
+		KeyAlgorithm: normalizedCAKeyAlgorithm(input.KeyAlgorithm)}, signerActor(actor))
 	if err != nil {
 		return CA{}, ErrUnavailable
 	}
@@ -231,7 +236,7 @@ func (s *Service) CreateRoot(ctx context.Context, org, project string, input CAI
 		return CA{}, ErrUnavailable
 	}
 	keyPersisted = true
-	ca := CA{ID: caID, OrganizationID: org, ProjectID: project, Name: input.Name, Type: "root", CertificatePEM: encodeCertPEM(der),
+	ca := CA{ID: caID, OrganizationID: org, ProjectID: project, Name: input.Name, Type: "root", KeyAlgorithm: normalizedCAKeyAlgorithm(input.KeyAlgorithm), CertificatePEM: encodeCertPEM(der),
 		PathLength: input.PathLength, Policy: input.Policy, Status: "active", CreatedAt: created}
 	ca.CertificateChainPEM = encodeCertPEM(der)
 	return ca, nil
@@ -273,7 +278,8 @@ func (s *Service) CreateIntermediate(ctx context.Context, org, project, parentID
 	}
 	keyRef, der, err := s.signer.CreateIntermediate(ctx, org, project, signing.KeyReference{ID: parent.keyRef.ID, Version: parent.keyRef.Version},
 		parent.certificateDER, signing.CAOptions{CommonName: input.CommonName, Validity: time.Duration(input.ValidityDays) * 24 * time.Hour,
-			PathLen: pathLength(input.PathLength), PathLenZero: input.PathLength != nil && *input.PathLength == 0}, signerActor(actor))
+			PathLen: pathLength(input.PathLength), PathLenZero: input.PathLength != nil && *input.PathLength == 0,
+			KeyAlgorithm: normalizedCAKeyAlgorithm(input.KeyAlgorithm)}, signerActor(actor))
 	if err != nil {
 		return CA{}, ErrUnavailable
 	}
@@ -318,7 +324,7 @@ func (s *Service) CreateIntermediate(ctx context.Context, org, project, parentID
 		return CA{}, ErrUnavailable
 	}
 	keyPersisted = true
-	return CA{ID: caID, OrganizationID: org, ProjectID: project, ParentCAID: parentID, Name: input.Name, Type: "intermediate", CertificatePEM: encodeCertPEM(der), CertificateChainPEM: encodeCertificateChain(chain), PathLength: input.PathLength, Policy: input.Policy, Status: "active", CreatedAt: created}, nil
+	return CA{ID: caID, OrganizationID: org, ProjectID: project, ParentCAID: parentID, Name: input.Name, Type: "intermediate", KeyAlgorithm: normalizedCAKeyAlgorithm(input.KeyAlgorithm), CertificatePEM: encodeCertPEM(der), CertificateChainPEM: encodeCertificateChain(chain), PathLength: input.PathLength, Policy: input.Policy, Status: "active", CreatedAt: created}, nil
 }
 
 func (s *Service) ImportExternalCA(ctx context.Context, org, project string, input struct {
@@ -840,9 +846,12 @@ func (s *Service) loadCA(ctx context.Context, org, project, caID string) (caReco
 	var ca caRecord
 	var der, policy []byte
 	var path *int
-	err := s.pool.QueryRow(ctx, `SELECT ca_id,organization_id,project_id,COALESCE(parent_ca_id,''),name,ca_type,
-		COALESCE(key_id,''),COALESCE(key_version,0),certificate_der,path_length,signing_policy,status,created_at FROM horus_certificate_authorities
-		WHERE ca_id=$1 AND organization_id=$2 AND project_id=$3`, caID, org, project).Scan(&ca.ID, &ca.OrganizationID, &ca.ProjectID, &ca.ParentCAID, &ca.Name, &ca.Type, &ca.keyRef.ID, &ca.keyRef.Version, &der, &path, &policy, &ca.Status, &ca.CreatedAt)
+	err := s.pool.QueryRow(ctx, `SELECT ca.ca_id,ca.organization_id,ca.project_id,COALESCE(ca.parent_ca_id,''),ca.name,ca.ca_type,
+		COALESCE(ca.key_id,''),COALESCE(ca.key_version,0),COALESCE(k.key_algorithm,'external'),
+		ca.certificate_der,ca.path_length,ca.signing_policy,ca.status,ca.created_at
+		FROM horus_certificate_authorities ca LEFT JOIN anubis_certificate_signing_keys k
+		ON k.key_id=ca.key_id AND k.key_version=ca.key_version AND k.organization_id=ca.organization_id AND k.project_id=ca.project_id
+		WHERE ca.ca_id=$1 AND ca.organization_id=$2 AND ca.project_id=$3`, caID, org, project).Scan(&ca.ID, &ca.OrganizationID, &ca.ProjectID, &ca.ParentCAID, &ca.Name, &ca.Type, &ca.keyRef.ID, &ca.keyRef.Version, &ca.KeyAlgorithm, &der, &path, &policy, &ca.Status, &ca.CreatedAt)
 	if err != nil {
 		return ca, err
 	}
@@ -1017,6 +1026,11 @@ func validateCAInput(input CAInput) error {
 	if !namePattern.MatchString(input.Name) || strings.TrimSpace(input.CommonName) == "" || len(input.CommonName) > 255 || input.ValidityDays < 1 || input.ValidityDays > 3650 || input.Policy.MaxValidityDays < 1 || input.Policy.MaxValidityDays > 397 || len(input.Policy.AllowedDNS) > 64 || len(input.Policy.AllowedIPCIDRs) > 64 || len(input.Policy.AllowedEmailDomains) > 64 || len(input.Policy.AllowedEKU) == 0 || len(input.Policy.AllowedEKU) > 4 || len(input.Policy.RequiredEKU) > 4 || input.PathLength != nil && (*input.PathLength < 0 || *input.PathLength > 8) {
 		return ErrInvalid
 	}
+	switch normalizedCAKeyAlgorithm(input.KeyAlgorithm) {
+	case "ECDSA_P256", "ML_DSA_44", "ML_DSA_65", "ML_DSA_87":
+	default:
+		return ErrInvalid
+	}
 	if input.Policy.AllowIP != (len(input.Policy.AllowedIPCIDRs) > 0) || input.Policy.AllowEmail != (len(input.Policy.AllowedEmailDomains) > 0) {
 		return ErrInvalid
 	}
@@ -1053,6 +1067,13 @@ func validateCAInput(input CAInput) error {
 		}
 	}
 	return nil
+}
+
+func normalizedCAKeyAlgorithm(value string) string {
+	if value == "" {
+		return "ECDSA_P256"
+	}
+	return value
 }
 
 func policyWithin(child, parent Policy) bool {

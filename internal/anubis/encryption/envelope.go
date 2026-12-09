@@ -35,6 +35,9 @@ type Envelope struct {
 	KEMVersion         uint16
 	KEMCiphertext      []byte
 	WrappedKEMSeed     []byte
+	KEMSeedKeyType     string
+	KEMSeedKeyID       string
+	KEMSeedKeyVersion  uint32
 	ProjectKeyID       string
 	ProjectKeyVersion  uint32
 	DEKID              string
@@ -115,7 +118,15 @@ func encrypt(random io.Reader, plaintext []byte, resource ResourceContext, proje
 
 // Decrypt validates format and key references before authenticating AAD/ciphertext.
 func Decrypt(envelope Envelope, resource ResourceContext, projectKey []byte, projectKeyID string, projectKeyVersion uint32) ([]byte, error) {
-	if (envelope.FormatVersion != EnvelopeFormatVersion && envelope.FormatVersion != QuantumEnvelopeFormatVersion) || envelope.AADVersion != AADSchemaVersion || envelope.Algorithm != AlgorithmAES256GCM || envelope.ProjectKeyID != projectKeyID || envelope.ProjectKeyVersion != projectKeyVersion || envelope.DEKVersion != 1 || len(envelope.Nonce) != 12 || len(envelope.Ciphertext) < 16 || len(envelope.Ciphertext) > MaxPlaintextSize+16 || len(envelope.WrappedDEK) != 1+12+32+16 || len(projectKey) != AES256KeySize {
+	return DecryptWithSeedProtector(envelope, resource, projectKey,
+		KEMSeedProtector{Type: "project_key", ID: projectKeyID, Version: projectKeyVersion, Key: projectKey}, projectKeyID, projectKeyVersion)
+}
+
+// DecryptWithSeedProtector decrypts an envelope using the independently
+// referenced key that protects its ML-KEM private seed.
+func DecryptWithSeedProtector(envelope Envelope, resource ResourceContext, projectKey []byte,
+	protector KEMSeedProtector, projectKeyID string, projectKeyVersion uint32) ([]byte, error) {
+	if (envelope.FormatVersion != EnvelopeFormatVersion && envelope.FormatVersion != QuantumEnvelopeFormatVersion) || envelope.AADVersion != AADSchemaVersion || envelope.Algorithm != AlgorithmAES256GCM || envelope.ProjectKeyID != projectKeyID || envelope.ProjectKeyVersion != projectKeyVersion || envelope.DEKVersion != 1 || len(envelope.Nonce) != 12 || len(envelope.Ciphertext) < 16 || len(envelope.Ciphertext) > MaxPlaintextSize+16 || len(envelope.WrappedDEK) < 1+12+32+16 || len(envelope.WrappedDEK) > 1+12+61+16 || len(projectKey) != AES256KeySize {
 		return nil, errors.New("invalid secret envelope")
 	}
 	if resource.FormatVersion == 0 {
@@ -137,7 +148,7 @@ func Decrypt(envelope Envelope, resource ResourceContext, projectKey []byte, pro
 		ChildKeyVersion:  envelope.DEKVersion,
 		Purpose:          "secret-version-dek",
 	}
-	dek, err := unwrapEnvelopeDEK(envelope, resource, projectKey, wrapContext)
+	dek, err := unwrapEnvelopeDEK(envelope, resource, projectKey, protector, wrapContext)
 	if err != nil || len(dek) != AES256KeySize {
 		clear(dek)
 		return nil, ErrEnvelopeAuthentication

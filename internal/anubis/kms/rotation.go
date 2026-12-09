@@ -241,7 +241,8 @@ func (s *Service) processProjectKeyRotationBatch(ctx context.Context, organizati
 	if cursorKind == "secrets" {
 		rows, err := tx.Query(ctx, `SELECT environment_id, secret_id, version_number, version_id, dek_id, dek_version,
 			envelope_format, aad_version, algorithm, crypto_mode, crypto_suite_version, key_wrap_algorithm, key_wrap_version,
-			kdf_algorithm, kdf_version, kem_algorithm, kem_version, kem_ciphertext, wrapped_kem_seed, wrapped_dek FROM secret_versions
+			kdf_algorithm, kdf_version, kem_algorithm, kem_version, kem_ciphertext, wrapped_kem_seed,
+			COALESCE(kem_seed_key_type,''), COALESCE(kem_seed_key_id,''), COALESCE(kem_seed_key_version,0), wrapped_dek FROM secret_versions
 		WHERE organization_id=$1 AND project_id=$2 AND project_key_id=$3 AND project_key_version=$4
 		AND (environment_id, secret_id, version_number) > ($5,$6,$7)
 		ORDER BY environment_id, secret_id, version_number LIMIT $8 FOR UPDATE`,
@@ -253,11 +254,13 @@ func (s *Service) processProjectKeyRotationBatch(ctx context.Context, organizati
 		for rows.Next() {
 			var item encryptedDEK
 			var format, aadVersion, dekVersion, suiteVersion, keyWrapVersion, kdfVersion, kemVersion int
+			var seedKeyVersion int
 			if err := rows.Scan(&item.environmentID, &item.secretID, &item.versionNumber, &item.versionID,
 				&item.envelope.DEKID, &dekVersion, &format, &aadVersion, &item.envelope.Algorithm,
 				&item.envelope.CryptoMode, &suiteVersion, &item.envelope.KeyWrapAlgorithm, &keyWrapVersion,
 				&item.envelope.KDFAlgorithm, &kdfVersion, &item.envelope.KEMAlgorithm, &kemVersion,
-				&item.envelope.KEMCiphertext, &item.envelope.WrappedKEMSeed, &item.envelope.WrappedDEK); err != nil {
+				&item.envelope.KEMCiphertext, &item.envelope.WrappedKEMSeed, &item.envelope.KEMSeedKeyType,
+				&item.envelope.KEMSeedKeyID, &seedKeyVersion, &item.envelope.WrappedDEK); err != nil {
 				rows.Close()
 				return true, errors.New("read project key rotation records")
 			}
@@ -268,6 +271,7 @@ func (s *Service) processProjectKeyRotationBatch(ctx context.Context, organizati
 			item.envelope.KeyWrapVersion = uint16(keyWrapVersion)
 			item.envelope.KDFVersion = uint16(kdfVersion)
 			item.envelope.KEMVersion = uint16(kemVersion)
+			item.envelope.KEMSeedKeyVersion = uint32(seedKeyVersion)
 			item.envelope.ProjectKeyID = job.FromKeyID
 			item.envelope.ProjectKeyVersion = job.FromKeyVersion
 			items = append(items, item)
@@ -284,17 +288,37 @@ func (s *Service) processProjectKeyRotationBatch(ctx context.Context, organizati
 			resource := cryptography.ResourceContext{OrganizationID: job.OrganizationID, ProjectID: job.ProjectID,
 				EnvironmentID: item.environmentID, SecretID: item.secretID, VersionID: item.versionID,
 				FormatVersion: item.envelope.FormatVersion}
-			wrapped, wrappedSeed, err := cryptography.RewrapDEK(item.envelope, resource, oldKey,
-				job.ToKeyID, job.ToKeyVersion, newKey)
+			var wrapped, wrappedSeed []byte
+			rewrap := func(seedKey []byte, seedRef Reference) error {
+				var rewrapErr error
+				wrapped, wrappedSeed, rewrapErr = cryptography.RewrapDEKWithSeedProtector(item.envelope, resource, oldKey,
+					cryptography.KEMSeedProtector{Type: item.envelope.KEMSeedKeyType, ID: seedRef.ID,
+						Version: seedRef.Version, Key: seedKey}, job.ToKeyID, job.ToKeyVersion, newKey)
+				return rewrapErr
+			}
+			var err error
+			if item.envelope.CryptoSuiteVersion >= 2 && item.envelope.CryptoMode != cryptography.CryptoModeClassical {
+				seedRef := Reference{ID: item.envelope.KEMSeedKeyID, Version: item.envelope.KEMSeedKeyVersion}
+				err = s.WithOrganizationKEKVersion(ctx, job.OrganizationID, seedRef, func(seedKey []byte, activeRef Reference) error {
+					return rewrap(seedKey, activeRef)
+				})
+			} else {
+				err = rewrap(oldKey, Reference{ID: job.FromKeyID, Version: job.FromKeyVersion})
+			}
 			if err != nil {
 				return true, errors.New("rewrap project secret envelope keys")
 			}
+			newSeedType, newSeedID, newSeedVersion := item.envelope.KEMSeedKeyType, item.envelope.KEMSeedKeyID, item.envelope.KEMSeedKeyVersion
+			if item.envelope.CryptoSuiteVersion == 1 && item.envelope.CryptoMode != cryptography.CryptoModeClassical {
+				newSeedType, newSeedID, newSeedVersion = "project_key", job.ToKeyID, job.ToKeyVersion
+			}
 			command, err := tx.Exec(ctx, `UPDATE secret_versions SET project_key_id=$1, project_key_version=$2,
-				wrapped_dek=$3, wrapped_kem_seed=$4
-			WHERE organization_id=$5 AND project_id=$6 AND environment_id=$7 AND secret_id=$8 AND version_number=$9
-			AND project_key_id=$10 AND project_key_version=$11`,
-				job.ToKeyID, job.ToKeyVersion, wrapped, wrappedSeed, job.OrganizationID, job.ProjectID,
-				item.environmentID, item.secretID, item.versionNumber, job.FromKeyID, job.FromKeyVersion)
+				wrapped_dek=$3, wrapped_kem_seed=$4, kem_seed_key_type=NULLIF($5,''),
+				kem_seed_key_id=NULLIF($6,''), kem_seed_key_version=NULLIF($7,0)
+			WHERE organization_id=$8 AND project_id=$9 AND environment_id=$10 AND secret_id=$11 AND version_number=$12
+			AND project_key_id=$13 AND project_key_version=$14`,
+				job.ToKeyID, job.ToKeyVersion, wrapped, wrappedSeed, newSeedType, newSeedID, newSeedVersion,
+				job.OrganizationID, job.ProjectID, item.environmentID, item.secretID, item.versionNumber, job.FromKeyID, job.FromKeyVersion)
 			clear(wrapped)
 			clear(wrappedSeed)
 			if err != nil || command.RowsAffected() != 1 {

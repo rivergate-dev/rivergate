@@ -87,6 +87,7 @@ export type CertificateAuthority = {
   parent_ca_id?: string;
   name: string;
   type: string;
+  key_algorithm?: string;
   certificate_pem: string;
   certificate_chain_pem?: string;
   path_length?: number;

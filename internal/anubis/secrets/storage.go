@@ -29,6 +29,7 @@ func (s *Service) loadVersion(ctx context.Context, orgID, projectID, environment
 	err := s.pool.QueryRow(ctx, `SELECT version_id, project_key_id, project_key_version, dek_id, dek_version,
 		envelope_format, aad_version, algorithm, crypto_mode, crypto_suite_version, key_wrap_algorithm, key_wrap_version,
 		kdf_algorithm, kdf_version, kem_algorithm, kem_version, kem_ciphertext, wrapped_kem_seed,
+		COALESCE(kem_seed_key_type,''), COALESCE(kem_seed_key_id,''), COALESCE(kem_seed_key_version,0),
 		nonce, ciphertext, wrapped_dek FROM secret_versions v
 		JOIN secrets s USING (organization_id, project_id, environment_id, secret_id)
 		JOIN environments e USING (organization_id, project_id, environment_id)
@@ -42,6 +43,7 @@ func (s *Service) loadVersion(ctx context.Context, orgID, projectID, environment
 		&format, &aadVersion, &row.Envelope.Algorithm, &row.Envelope.CryptoMode, &suiteVersion,
 		&row.Envelope.KeyWrapAlgorithm, &keyWrapVersion, &row.Envelope.KDFAlgorithm, &kdfVersion,
 		&row.Envelope.KEMAlgorithm, &kemVersion, &row.Envelope.KEMCiphertext, &row.Envelope.WrappedKEMSeed,
+		&row.Envelope.KEMSeedKeyType, &row.Envelope.KEMSeedKeyID, &row.Envelope.KEMSeedKeyVersion,
 		&row.Envelope.Nonce, &row.Envelope.Ciphertext, &row.Envelope.WrappedDEK)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return storedVersion{}, ErrNotFound
@@ -61,12 +63,51 @@ func (s *Service) loadVersion(ctx context.Context, orgID, projectID, environment
 	return row, nil
 }
 
+func (s *Service) decryptStoredVersion(ctx context.Context, orgID, projectID, environmentID, secretID string, stored storedVersion) ([]byte, error) {
+	resource := resourceContext(orgID, projectID, environmentID, secretID, stored.VersionID, stored.Envelope.FormatVersion)
+	keyRef := keymanagement.Reference{ID: stored.ProjectKeyID, Version: stored.ProjectKeyVersion}
+	var plaintext []byte
+	err := s.keys.WithProjectKeyVersion(ctx, orgID, projectID, keyRef, func(projectKey []byte, _ keymanagement.Reference) error {
+		decrypt := func(seedKey []byte, seedRef keymanagement.Reference, seedType string) error {
+			var decryptErr error
+			plaintext, decryptErr = cryptography.DecryptWithSeedProtector(stored.Envelope, resource, projectKey,
+				cryptography.KEMSeedProtector{Type: seedType, ID: seedRef.ID, Version: seedRef.Version, Key: seedKey},
+				stored.ProjectKeyID, stored.ProjectKeyVersion)
+			return decryptErr
+		}
+		if stored.Envelope.CryptoSuiteVersion >= 2 && stored.Envelope.CryptoMode != cryptography.CryptoModeClassical {
+			seedRef := keymanagement.Reference{ID: stored.Envelope.KEMSeedKeyID, Version: stored.Envelope.KEMSeedKeyVersion}
+			return s.keys.WithOrganizationKEKVersion(ctx, orgID, seedRef, func(seedKey []byte, activeRef keymanagement.Reference) error {
+				return decrypt(seedKey, activeRef, "organization_kek")
+			})
+		}
+		return decrypt(projectKey, keyRef, "project_key")
+	})
+	if err != nil {
+		clear(plaintext)
+		return nil, err
+	}
+	return plaintext, nil
+}
+
 func (s *Service) encrypt(ctx context.Context, orgID, projectID, environmentID, secretID, versionID string, value []byte) (cryptography.Envelope, keymanagement.Reference, error) {
 	var result cryptography.Envelope
 	var ref keymanagement.Reference
 	err := s.keys.WithProjectKey(ctx, orgID, projectID, func(projectKey []byte, active keymanagement.Reference) error {
+		resource := resourceContext(orgID, projectID, environmentID, secretID, versionID)
 		var err error
-		result, err = cryptography.EncryptWithMode(value, resourceContext(orgID, projectID, environmentID, secretID, versionID), projectKey, active.ID, active.Version, s.cryptoMode)
+		if s.cryptoMode == cryptography.CryptoModeClassical {
+			result, err = cryptography.EncryptWithModeAndSeedProtector(value, resource, projectKey,
+				active.ID, active.Version, s.cryptoMode, cryptography.KEMSeedProtector{})
+		} else {
+			err = s.keys.WithOrganizationKEK(ctx, orgID, func(seedKey []byte, seedRef keymanagement.Reference) error {
+				result, err = cryptography.EncryptWithModeAndSeedProtector(value, resource, projectKey,
+					active.ID, active.Version, s.cryptoMode, cryptography.KEMSeedProtector{
+						Type: "organization_kek", ID: seedRef.ID, Version: seedRef.Version, Key: seedKey,
+					})
+				return err
+			})
+		}
 		ref = active
 		return err
 	})
@@ -89,17 +130,30 @@ func insertVersion(ctx context.Context, tx pgx.Tx, orgID, projectID, environment
 	if err != nil {
 		return ErrUnavailable
 	}
+	if envelope.KEMSeedKeyType == "organization_kek" {
+		var activeOrgKey string
+		if err := tx.QueryRow(ctx, `SELECT key_id FROM key_records WHERE organization_id=$1 AND project_id IS NULL
+			AND key_id=$2 AND key_version=$3 AND key_type='organization_kek' AND status='active' FOR SHARE`,
+			orgID, envelope.KEMSeedKeyID, envelope.KEMSeedKeyVersion).Scan(&activeOrgKey); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrConflict
+			}
+			return ErrUnavailable
+		}
+	}
 	_, err = tx.Exec(ctx, `INSERT INTO secret_versions (organization_id, project_id, environment_id, secret_id,
 		version_number, version_id, envelope_format, aad_version, algorithm, project_key_id, project_key_version,
 		dek_id, dek_version, crypto_mode, crypto_suite_version, key_wrap_algorithm, key_wrap_version,
 		kdf_algorithm, kdf_version, kem_algorithm, kem_version, kem_ciphertext, wrapped_kem_seed,
+		kem_seed_key_type, kem_seed_key_id, kem_seed_key_version,
 		nonce, ciphertext, wrapped_dek, created_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)`,
 		orgID, projectID, environmentID, secretID, versionNumber, versionID, envelope.FormatVersion, envelope.AADVersion,
 		envelope.Algorithm, keyRef.ID, keyRef.Version, envelope.DEKID, envelope.DEKVersion,
 		envelope.CryptoMode, envelope.CryptoSuiteVersion, envelope.KeyWrapAlgorithm, envelope.KeyWrapVersion,
 		envelope.KDFAlgorithm, envelope.KDFVersion, envelope.KEMAlgorithm, envelope.KEMVersion,
 		emptyBytesAsNil(envelope.KEMCiphertext), emptyBytesAsNil(envelope.WrappedKEMSeed),
+		emptyStringAsNil(envelope.KEMSeedKeyType), emptyStringAsNil(envelope.KEMSeedKeyID), emptyVersionAsNil(envelope.KEMSeedKeyVersion),
 		envelope.Nonce, envelope.Ciphertext, envelope.WrappedDEK, principalID)
 	if err != nil {
 		return ErrUnavailable
@@ -245,6 +299,20 @@ func resourceContext(orgID, projectID, environmentID, secretID, versionID string
 
 func emptyBytesAsNil(value []byte) []byte {
 	if len(value) == 0 {
+		return nil
+	}
+	return value
+}
+
+func emptyStringAsNil(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
+}
+
+func emptyVersionAsNil(value uint32) any {
+	if value == 0 {
 		return nil
 	}
 	return value

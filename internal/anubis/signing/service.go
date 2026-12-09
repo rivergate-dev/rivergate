@@ -10,6 +10,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha1"
@@ -65,10 +66,11 @@ func NewService(pool *pgxpool.Pool, keys *keymanagement.Service, auditStore *aud
 }
 
 type CAOptions struct {
-	CommonName  string
-	Validity    time.Duration
-	PathLen     int
-	PathLenZero bool
+	CommonName   string
+	Validity     time.Duration
+	PathLen      int
+	PathLenZero  bool
+	KeyAlgorithm string
 }
 
 // CreateRoot creates a software-backed P-256 key inside ANUBIS and returns
@@ -80,7 +82,7 @@ func (s *Service) CreateRoot(ctx context.Context, organizationID, projectID stri
 	if err := validateCAOptions(opts, true); err != nil {
 		return KeyReference{}, nil, err
 	}
-	ref, public, err := s.createKey(ctx, organizationID, projectID, actor, "ca_signing")
+	ref, public, err := s.createKey(ctx, organizationID, projectID, actor, "ca_signing", normalizedCAKeyAlgorithm(opts.KeyAlgorithm))
 	if err != nil {
 		return KeyReference{}, nil, err
 	}
@@ -167,7 +169,7 @@ func (s *Service) CreateACMEAccountKey(ctx context.Context, organizationID, proj
 	if err := s.authorize(ctx, organizationID, projectID, actor, authorization.ManageCertificates); err != nil {
 		return KeyReference{}, nil, err
 	}
-	ref, public, err := s.createKey(ctx, organizationID, projectID, actor, "acme_account")
+	ref, public, err := s.createKey(ctx, organizationID, projectID, actor, "acme_account", "ECDSA_P256")
 	if err != nil {
 		return KeyReference{}, nil, err
 	}
@@ -238,7 +240,7 @@ func (s *Service) CreateIntermediate(ctx context.Context, organizationID, projec
 	if err != nil || !parent.IsCA || parent.KeyUsage&x509.KeyUsageCertSign == 0 || time.Now().After(parent.NotAfter) {
 		return KeyReference{}, nil, errors.New("parent certificate cannot issue CA certificates")
 	}
-	ref, public, err := s.createKey(ctx, organizationID, projectID, actor, "ca_signing")
+	ref, public, err := s.createKey(ctx, organizationID, projectID, actor, "ca_signing", normalizedCAKeyAlgorithm(opts.KeyAlgorithm))
 	if err != nil {
 		return KeyReference{}, nil, err
 	}
@@ -464,6 +466,11 @@ func (s *Service) CreateOCSPResponse(ctx context.Context, organizationID, projec
 		if !samePublicKey(issuer.PublicKey, priv.Public()) {
 			return nil, errors.New("issuer certificate does not match ANUBIS key reference")
 		}
+		switch priv.Public().(type) {
+		case *ecdsa.PublicKey, *rsa.PublicKey:
+		default:
+			return nil, errors.New("OCSP signer does not support this CA key algorithm")
+		}
 		return ocsp.CreateResponse(issuer, issuer, response, priv)
 	})
 	if err == nil {
@@ -472,15 +479,34 @@ func (s *Service) CreateOCSPResponse(ctx context.Context, organizationID, projec
 	return der, err
 }
 
-func (s *Service) createKey(ctx context.Context, organizationID, projectID string, actor Actor, purpose string) (KeyReference, crypto.PublicKey, error) {
+func (s *Service) createKey(ctx context.Context, organizationID, projectID string, actor Actor, purpose, keyAlgorithm string) (KeyReference, crypto.PublicKey, error) {
 	if !validID(organizationID) || !validID(projectID) || !validActor(actor) {
 		return KeyReference{}, nil, errors.New("invalid certificate key request")
 	}
-	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return KeyReference{}, nil, errors.New("generate certificate signing key")
+	keyAlgorithm = normalizedCAKeyAlgorithm(keyAlgorithm)
+	var private crypto.Signer
+	switch keyAlgorithm {
+	case "ECDSA_P256":
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			return KeyReference{}, nil, errors.New("generate certificate signing key")
+		}
+		defer key.D.SetInt64(0)
+		private = key
+	case "ML_DSA_44", "ML_DSA_65", "ML_DSA_87":
+		params := map[string]mldsa.Parameters{
+			"ML_DSA_44": mldsa.MLDSA44(),
+			"ML_DSA_65": mldsa.MLDSA65(),
+			"ML_DSA_87": mldsa.MLDSA87(),
+		}[keyAlgorithm]
+		key, err := mldsa.GenerateKey(params)
+		if err != nil {
+			return KeyReference{}, nil, errors.New("generate ML-DSA certificate signing key")
+		}
+		private = key
+	default:
+		return KeyReference{}, nil, errors.New("unsupported certificate signing algorithm")
 	}
-	defer private.D.SetInt64(0)
 	privateDER, err := x509.MarshalPKCS8PrivateKey(private)
 	if err != nil {
 		return KeyReference{}, nil, errors.New("encode certificate signing key")
@@ -523,14 +549,21 @@ func (s *Service) createKey(ctx context.Context, organizationID, projectID strin
 	_, err = s.pool.Exec(ctx, `INSERT INTO anubis_certificate_signing_keys
 		(key_id,key_version,organization_id,project_id,key_algorithm,key_purpose,status,project_key_id,project_key_version,
 		wrapped_dek,private_key_nonce,encrypted_private_key,public_key_der,created_by)
-		VALUES ($1,$2,$3,$4,'ECDSA_P256',$5,'active',$6,$7,$8,$9,$10,$11,$12)`, ref.ID, ref.Version,
-		organizationID, projectID, purpose, parent.ID, parent.Version, wrappedDEK, nonce, ciphertext, publicDER, actor.ID)
+		VALUES ($1,$2,$3,$4,$5,$6,'active',$7,$8,$9,$10,$11,$12,$13)`, ref.ID, ref.Version,
+		organizationID, projectID, keyAlgorithm, purpose, parent.ID, parent.Version, wrappedDEK, nonce, ciphertext, publicDER, actor.ID)
 	clear(wrappedDEK)
 	clear(ciphertext)
 	if err != nil {
 		return KeyReference{}, nil, errors.New("persist encrypted certificate signing key")
 	}
 	return ref, private.Public(), nil
+}
+
+func normalizedCAKeyAlgorithm(value string) string {
+	if value == "" {
+		return "ECDSA_P256"
+	}
+	return value
 }
 
 func (s *Service) withSigner(ctx context.Context, org, project string, ref KeyReference, use func(crypto.Signer) ([]byte, error)) ([]byte, error) {
@@ -544,11 +577,11 @@ func (s *Service) withSignerPurpose(ctx context.Context, org, project string, re
 	var parent keymanagement.Reference
 	var wrapped, nonce, encrypted []byte
 	var publicDER []byte
-	var status, purpose string
+	var status, purpose, keyAlgorithm string
 	err := s.pool.QueryRow(ctx, `SELECT project_key_id,project_key_version,wrapped_dek,private_key_nonce,
-		encrypted_private_key,public_key_der,status,key_purpose FROM anubis_certificate_signing_keys
+		encrypted_private_key,public_key_der,status,key_purpose,key_algorithm FROM anubis_certificate_signing_keys
 		WHERE key_id=$1 AND key_version=$2 AND organization_id=$3 AND project_id=$4`,
-		ref.ID, ref.Version, org, project).Scan(&parent.ID, &parent.Version, &wrapped, &nonce, &encrypted, &publicDER, &status, &purpose)
+		ref.ID, ref.Version, org, project).Scan(&parent.ID, &parent.Version, &wrapped, &nonce, &encrypted, &publicDER, &status, &purpose, &keyAlgorithm)
 	if err != nil || status != "active" || purpose != expectedPurpose {
 		return nil, errors.New("certificate signing key is unavailable")
 	}
@@ -584,7 +617,7 @@ func (s *Service) withSignerPurpose(ctx context.Context, org, project string, re
 			return errors.New("certificate private key is not a signer")
 		}
 		pub, err := x509.ParsePKIXPublicKey(publicDER)
-		if err != nil || !samePublicKey(pub, priv.Public()) {
+		if err != nil || !samePublicKey(pub, priv.Public()) || keyAlgorithmForPublic(pub) != keyAlgorithm {
 			return errors.New("certificate public key metadata does not match protected key")
 		}
 		result, err = use(priv)
@@ -618,6 +651,11 @@ func validateCAOptions(opts CAOptions, root bool) error {
 		opts.Validity > 10*365*24*time.Hour || opts.PathLen < 0 || opts.PathLen > 8 {
 		return errors.New("invalid CA certificate options")
 	}
+	switch normalizedCAKeyAlgorithm(opts.KeyAlgorithm) {
+	case "ECDSA_P256", "ML_DSA_44", "ML_DSA_65", "ML_DSA_87":
+	default:
+		return errors.New("unsupported CA signing key algorithm")
+	}
 	return nil
 }
 
@@ -650,9 +688,34 @@ func supportedPublicKey(public crypto.PublicKey) bool {
 		return key.Curve == elliptic.P256() || key.Curve == elliptic.P384()
 	case ed25519.PublicKey:
 		return len(key) == ed25519.PublicKeySize
+	case *mldsa.PublicKey:
+		switch key.Parameters() {
+		case mldsa.MLDSA44(), mldsa.MLDSA65(), mldsa.MLDSA87():
+			return true
+		}
 	default:
 		return false
 	}
+	return false
+}
+
+func keyAlgorithmForPublic(public crypto.PublicKey) string {
+	switch key := public.(type) {
+	case *ecdsa.PublicKey:
+		if key.Curve == elliptic.P256() {
+			return "ECDSA_P256"
+		}
+	case *mldsa.PublicKey:
+		switch key.Parameters() {
+		case mldsa.MLDSA44():
+			return "ML_DSA_44"
+		case mldsa.MLDSA65():
+			return "ML_DSA_65"
+		case mldsa.MLDSA87():
+			return "ML_DSA_87"
+		}
+	}
+	return ""
 }
 
 func allowedDNSName(name string, suffixes []string) bool {

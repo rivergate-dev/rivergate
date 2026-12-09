@@ -5,8 +5,6 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/rivergate-dev/rivergate/internal/anubis/encryption"
-	"github.com/rivergate-dev/rivergate/internal/anubis/kms"
 	"github.com/rivergate-dev/rivergate/internal/platform/audit"
 	"github.com/rivergate-dev/rivergate/internal/platform/authorization"
 )
@@ -88,13 +86,7 @@ func (s *Service) Rollback(ctx context.Context, principalID, orgID, projectID, e
 	if err != nil {
 		return Secret{}, err
 	}
-	var plaintext []byte
-	keyRef := keymanagement.Reference{ID: old.ProjectKeyID, Version: old.ProjectKeyVersion}
-	err = s.keys.WithProjectKeyVersion(ctx, orgID, projectID, keyRef, func(projectKey []byte, _ keymanagement.Reference) error {
-		var decryptErr error
-		plaintext, decryptErr = cryptography.Decrypt(old.Envelope, resourceContext(orgID, projectID, environmentID, secretID, old.VersionID, old.Envelope.FormatVersion), projectKey, old.ProjectKeyID, old.ProjectKeyVersion)
-		return decryptErr
-	})
+	plaintext, err := s.decryptStoredVersion(ctx, orgID, projectID, environmentID, secretID, old)
 	if err != nil {
 		clear(plaintext)
 		_ = s.record(ctx, orgID, principalID, "secret.rollback", "secret-version", old.VersionID, "failure")
@@ -336,13 +328,7 @@ func (s *Service) ReadVersionBytes(ctx context.Context, principalID, orgID, proj
 		Organization: orgID, ActorType: actorType, ActorID: principalID, Action: "secret.read",
 		ResourceType: "secret-version", ResourceID: stored.VersionID, Outcome: "success", RequestID: requestID,
 	}, func(ctx context.Context) ([]byte, error) {
-		var value []byte
-		keyRef := keymanagement.Reference{ID: stored.ProjectKeyID, Version: stored.ProjectKeyVersion}
-		useErr := s.keys.WithProjectKeyVersion(ctx, orgID, projectID, keyRef, func(projectKey []byte, _ keymanagement.Reference) error {
-			var decryptErr error
-			value, decryptErr = cryptography.Decrypt(stored.Envelope, resourceContext(orgID, projectID, environmentID, secretID, stored.VersionID, stored.Envelope.FormatVersion), projectKey, stored.ProjectKeyID, stored.ProjectKeyVersion)
-			return decryptErr
-		})
+		value, useErr := s.decryptStoredVersion(ctx, orgID, projectID, environmentID, secretID, stored)
 		if useErr != nil {
 			clear(value)
 			return nil, useErr

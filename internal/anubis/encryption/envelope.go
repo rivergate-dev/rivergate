@@ -11,25 +11,37 @@ import (
 )
 
 const (
-	AlgorithmAES256GCM = "AES-256-GCM"
-	AES256KeySize      = 32
-	MaxPlaintextSize   = 1 << 20
+	AlgorithmAES256GCM                  = "AES-256-GCM"
+	AES256KeySize                       = 32
+	MaxPlaintextSize                    = 1 << 20
+	EnvelopeFormatVersion        uint16 = 1 // Legacy classical envelope format.
+	QuantumEnvelopeFormatVersion uint16 = 2
 )
 
 var ErrEnvelopeAuthentication = errors.New("secret envelope authentication failed")
 
 // Envelope contains ciphertext and wrapped key material only. It contains no plaintext.
 type Envelope struct {
-	FormatVersion     uint16
-	AADVersion        uint16
-	Algorithm         string
-	ProjectKeyID      string
-	ProjectKeyVersion uint32
-	DEKID             string
-	DEKVersion        uint32
-	Nonce             []byte
-	Ciphertext        []byte
-	WrappedDEK        []byte
+	FormatVersion      uint16
+	AADVersion         uint16
+	Algorithm          string
+	CryptoMode         string
+	CryptoSuiteVersion uint16
+	KeyWrapAlgorithm   string
+	KeyWrapVersion     uint16
+	KDFAlgorithm       string
+	KDFVersion         uint16
+	KEMAlgorithm       string
+	KEMVersion         uint16
+	KEMCiphertext      []byte
+	WrappedKEMSeed     []byte
+	ProjectKeyID       string
+	ProjectKeyVersion  uint32
+	DEKID              string
+	DEKVersion         uint32
+	Nonce              []byte
+	Ciphertext         []byte
+	WrappedDEK         []byte
 }
 
 // Encrypt creates a fresh DEK and nonce for one logical secret version.
@@ -103,7 +115,7 @@ func encrypt(random io.Reader, plaintext []byte, resource ResourceContext, proje
 
 // Decrypt validates format and key references before authenticating AAD/ciphertext.
 func Decrypt(envelope Envelope, resource ResourceContext, projectKey []byte, projectKeyID string, projectKeyVersion uint32) ([]byte, error) {
-	if envelope.FormatVersion != EnvelopeFormatVersion || envelope.AADVersion != AADSchemaVersion || envelope.Algorithm != AlgorithmAES256GCM || envelope.ProjectKeyID != projectKeyID || envelope.ProjectKeyVersion != projectKeyVersion || envelope.DEKVersion != 1 || len(envelope.Nonce) != 12 || len(envelope.Ciphertext) < 16 || len(envelope.Ciphertext) > MaxPlaintextSize+16 || len(envelope.WrappedDEK) < 1+12+32+16 || len(envelope.WrappedDEK) > 1+12+32+16 || len(projectKey) != AES256KeySize {
+	if (envelope.FormatVersion != EnvelopeFormatVersion && envelope.FormatVersion != QuantumEnvelopeFormatVersion) || envelope.AADVersion != AADSchemaVersion || envelope.Algorithm != AlgorithmAES256GCM || envelope.ProjectKeyID != projectKeyID || envelope.ProjectKeyVersion != projectKeyVersion || envelope.DEKVersion != 1 || len(envelope.Nonce) != 12 || len(envelope.Ciphertext) < 16 || len(envelope.Ciphertext) > MaxPlaintextSize+16 || len(envelope.WrappedDEK) != 1+12+32+16 || len(projectKey) != AES256KeySize {
 		return nil, errors.New("invalid secret envelope")
 	}
 	if resource.FormatVersion == 0 {
@@ -125,7 +137,7 @@ func Decrypt(envelope Envelope, resource ResourceContext, projectKey []byte, pro
 		ChildKeyVersion:  envelope.DEKVersion,
 		Purpose:          "secret-version-dek",
 	}
-	dek, err := UnwrapKey(projectKey, envelope.WrappedDEK, wrapContext)
+	dek, err := unwrapEnvelopeDEK(envelope, resource, projectKey, wrapContext)
 	if err != nil || len(dek) != AES256KeySize {
 		clear(dek)
 		return nil, ErrEnvelopeAuthentication

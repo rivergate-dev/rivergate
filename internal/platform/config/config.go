@@ -32,6 +32,7 @@ type Config struct {
 	LogLevel                        string             `json:"log_level"`
 	LogFormat                       string             `json:"log_format"`
 	RootKeyProvider                 string             `json:"root_key_provider"`
+	AnubisCryptoMode                string             `json:"anubis_crypto_mode"`
 	RootKeyDir                      string             `json:"root_key_dir"`
 	RootKMSKeyID                    string             `json:"root_kms_key_id"`
 	RootKMSKeyVersion               uint32             `json:"root_kms_key_version"`
@@ -132,6 +133,7 @@ func Load() (Config, error) {
 		LogLevel:                "info",
 		LogFormat:               "json",
 		RootKeyProvider:         "local",
+		AnubisCryptoMode:        "hybrid",
 		AuditCheckpointInterval: Duration(5 * time.Minute),
 		PlatformBackupInterval:  Duration(24 * time.Hour),
 		PlatformBackupRetention: 14,
@@ -245,6 +247,7 @@ func applyEnvironment(cfg *Config) error {
 	setString("LOG_FORMAT", &cfg.LogFormat)
 	setString("ROOT_KEY_DIR", &cfg.RootKeyDir)
 	setString("ROOT_KEY_PROVIDER", &cfg.RootKeyProvider)
+	setString("ANUBIS_CRYPTO_MODE", &cfg.AnubisCryptoMode)
 	setString("ROOT_KMS_KEY_ID", &cfg.RootKMSKeyID)
 	setString("ROOT_KMS_AWS_REGION", &cfg.RootKMSAWSRegion)
 	if value, ok := os.LookupEnv("ROOT_KMS_RETAINED_KEYS"); ok {
@@ -428,6 +431,11 @@ func readSecretFile(path string, production bool) (string, error) {
 }
 
 func validate(cfg Config) error {
+	switch cfg.AnubisCryptoMode {
+	case "classical", "post-quantum", "hybrid":
+	default:
+		return errors.New("ANUBIS_CRYPTO_MODE must be classical, post-quantum, or hybrid")
+	}
 	switch cfg.Environment {
 	case "development", "test", "production":
 	default:

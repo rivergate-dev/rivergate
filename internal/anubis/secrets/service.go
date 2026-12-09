@@ -34,14 +34,25 @@ type Service struct {
 	identities *identity.Store
 	keys       *keymanagement.Service
 	dynamic    *dynamiccredentials.Service
+	cryptoMode string
 }
 
 func NewService(pool *pgxpool.Pool, auditStore *audit.PostgresStore, identities *identity.Store,
-	keys *keymanagement.Service, dynamic *dynamiccredentials.Service) (*Service, error) {
+	keys *keymanagement.Service, dynamic *dynamiccredentials.Service, cryptoModeOption ...string) (*Service, error) {
 	if pool == nil || auditStore == nil || identities == nil || keys == nil || dynamic == nil {
 		return nil, errors.New("PostgreSQL, audit, identity, key-management and dynamic-credential services are required")
 	}
-	return &Service{pool: pool, audit: auditStore, identities: identities, keys: keys, dynamic: dynamic}, nil
+	cryptoMode := cryptography.CryptoModeHybrid
+	if len(cryptoModeOption) > 1 {
+		return nil, errors.New("only one ANUBIS crypto mode may be specified")
+	}
+	if len(cryptoModeOption) == 1 {
+		cryptoMode = cryptoModeOption[0]
+	}
+	if cryptoMode != cryptography.CryptoModeClassical && cryptoMode != cryptography.CryptoModePostQuantum && cryptoMode != cryptography.CryptoModeHybrid {
+		return nil, errors.New("unsupported ANUBIS crypto mode")
+	}
+	return &Service{pool: pool, audit: auditStore, identities: identities, keys: keys, dynamic: dynamic, cryptoMode: cryptoMode}, nil
 }
 
 type Organization struct {

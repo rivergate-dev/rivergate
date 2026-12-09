@@ -8,8 +8,7 @@ import (
 )
 
 const (
-	EnvelopeFormatVersion uint16 = 1
-	AADSchemaVersion      uint16 = 1
+	AADSchemaVersion uint16 = 1
 )
 
 var safeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,254}$`)

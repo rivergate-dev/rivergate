@@ -1,6 +1,6 @@
 # Cryptographic architecture
 
-**Status:** Phase 2 cryptographic foundation is implemented and developer-verified: AES-256-GCM envelope and key-wrap primitives, canonical AAD, a versioned local root-key provider, and wrapped organization/project key persistence. Phase 3 adds encrypted secret-version persistence. The developer reported Phase 6 automated checks passing on 2026-12-04; manual root/org rotation, static-secret schedule, dynamic-provider recovery and restore exercises remain open. DEK compromise/envelope migration is not implemented. This design is not a security certification.
+**Status:** ANUBIS supports legacy format-v1 envelopes and format-v2 AES-256-GCM envelopes in classical, ML-KEM-768 post-quantum, and hybrid modes. New secret versions default to hybrid mode. The implementation uses Go's standard-library `crypto/mlkem`, versioned metadata and key-wrapping contexts, with project-key rotation rewrapping both the DEK protection and ML-KEM private seed as required. This design has not received an independent cryptographic review or security certification.
 
 ## Goals and limits
 
@@ -8,11 +8,11 @@ Encrypt every secret value before it reaches PostgreSQL, Redis, logs, traces, ba
 
 ## Envelope format
 
-Each logical secret version gets a fresh random 32-byte DEK. Encrypt the serialized secret value using AES-256-GCM. Wrap the DEK under a project-level encryption key. That project key is wrapped/protected by its organization-level KEK, which is protected by the configured root key or external provider. Persist only:
+Each logical secret version gets a fresh random 32-byte DEK. Encrypt the serialized secret value using AES-256-GCM. In format v1, wrap the DEK under a project-level encryption key. In format v2, the configured crypto mode determines how the DEK wrapping key is derived. The project key is protected by its organization-level KEK, which is protected by the configured root key or external provider. Persist only:
 
-- format and AAD schema versions;
+- format and AAD schema versions, crypto mode/suite, and key-wrap/KDF/KEM identifiers and versions;
 - cipher identifier (`AES-256-GCM` initially), nonce, ciphertext and GCM tag (tag may be encoded with ciphertext);
-- wrapped DEK, project-key ID/version and organization/root provider key IDs/versions needed to resolve the hierarchy;
+- wrapped DEK, optional ML-KEM encapsulation ciphertext and project-key-wrapped ML-KEM private seed, project-key ID/version and organization/root provider key IDs/versions needed to resolve the hierarchy;
 - secret, environment, project and organization IDs plus secret version ID needed to reconstruct AAD;
 - creation metadata, never secret content.
 
@@ -54,11 +54,21 @@ The dynamic credential provider's encrypted DSN config follows the organization/
 
 ## Post-quantum scope
 
-NIST finalized ML-KEM in FIPS 203 and ML-DSA/SLH-DSA in FIPS 204/205. ML-KEM establishes a shared key; it does not directly encrypt arbitrary secret values. AES-256-GCM remains the data-encryption mechanism. ML-DSA and SLH-DSA are signatures, not encryption. NIST's FIPS 203 page notes a planned correction/errata item, so adoption requires checking current official errata before implementation.
+Format-v2 supports three operator-selected modes through `ANUBIS_CRYPTO_MODE` (or Helm's `anubisCryptoMode`):
 
-Go 1.24 release notes document `crypto/mlkem` (ML-KEM-768 and ML-KEM-1024) and hybrid TLS X25519MLKEM768 support. That does not make ML-KEM a replacement for KMS envelope encryption, nor establish availability of Go standard-library ML-DSA/SLH-DSA APIs. For Rivergate, defer custom stored-key PQC until a concrete use case and maintained implementation review. Prefer protocol-level hybrid key establishment only where interoperable and supported by the Go TLS stack and peer. Keep crypto metadata/provider interfaces agile; do not claim FIPS validation unless the exact module/build/runtime validation supports the claim.
+- `classical`: AES-256-GCM encrypts the value and the project key wraps the DEK, matching the established symmetric hierarchy in a fully versioned format.
+- `post-quantum`: a fresh ML-KEM-768 keypair is created per envelope. The encapsulated shared secret feeds HKDF-SHA-256 to derive the DEK wrapping key. The private seed is wrapped under the project key; PostgreSQL stores only that wrapped seed and the public encapsulation ciphertext.
+- `hybrid` (default): HKDF-SHA-256 derives the wrapping key from the concatenation of the project key and the ML-KEM shared secret. Both inputs are required to recover the DEK. The combiner is a Rivergate construction and requires independent review before production security claims.
 
-References: [Go 1.24 release notes](https://go.dev/doc/go1.24), [NIST FIPS 203](https://csrc.nist.gov/pubs/fips/203/final), [NIST FIPS 204](https://csrc.nist.gov/pubs/fips/204/final), [NIST FIPS 205](https://csrc.nist.gov/pubs/fips/205/final).
+In post-quantum and hybrid modes, the ML-KEM private seed is protected by the same project-key custody boundary. These modes do not provide independent protection if that project key is compromised; the KEM layer is an additional, versioned wrapping mechanism and must not be presented as protection from compromise of the full key hierarchy.
+
+The data cipher remains AES-256-GCM in all modes. AES-256 is commonly described as retaining roughly 128-bit security against an idealized Grover search; no mode makes the whole product “quantum safe.” ML-KEM is standardized in NIST FIPS 203 and establishes a shared secret rather than encrypting arbitrary data. The implementation uses Go's standard-library `crypto/mlkem`; this is not a FIPS 140 validation of Rivergate's build or runtime. Check current NIST errata and implementation guidance as part of release review.
+
+ML-DSA and SLH-DSA (NIST FIPS 204/205) are signature schemes, not encryption schemes, and are not implemented here. HORUS X.509 issuance continues using its existing signing algorithms until a separately reviewed signature-agility design can account for client and ecosystem compatibility.
+
+Format-v1 records remain decryptable. New writes use format v2 and the configured mode; the value is recorded per envelope, so changing the operator setting affects new writes only. Project-key rotation preserves the recorded mode and rewraps the private seed, and for hybrid envelopes also rewraps the DEK under a key derived from the new project key. This is key rewrapping, not ciphertext re-encryption. For older versions, rollback decrypts the stored envelope and creates a new version using the current configured mode.
+
+References: [Go `crypto/mlkem` API](https://pkg.go.dev/crypto/mlkem), [NIST FIPS 203](https://csrc.nist.gov/pubs/fips/203/final), [NIST FIPS 204](https://csrc.nist.gov/pubs/fips/204/final), [NIST FIPS 205](https://csrc.nist.gov/pubs/fips/205/final).
 
 ## Operational controls
 
@@ -66,4 +76,4 @@ Separate provider credentials from application config where possible and grant o
 
 ## Crypto testing requirements before implementation completion
 
-Use known-answer vectors where applicable, tamper/AAD tests, malformed envelope tests, nonce/DEK uniqueness tests, provider contract tests, concurrency tests, key rotation/rewrap and restore tests. Review library implementation maturity and release status at adoption time. No custom algorithm, ad-hoc KDF, homemade KMS protocol, or unauthenticated encryption mode is permitted.
+Use known-answer vectors where applicable, tamper/AAD tests, malformed envelope tests, nonce/DEK uniqueness tests, provider contract tests, concurrency tests, key rotation/rewrap and restore tests. Review library implementation maturity and release status at adoption time. The hybrid combiner and overall key lifecycle need independent cryptographic review before claiming production post-quantum assurance. No custom cipher, unauthenticated encryption mode, or FIPS validation claim is permitted.

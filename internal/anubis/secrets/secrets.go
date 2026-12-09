@@ -92,7 +92,7 @@ func (s *Service) Rollback(ctx context.Context, principalID, orgID, projectID, e
 	keyRef := keymanagement.Reference{ID: old.ProjectKeyID, Version: old.ProjectKeyVersion}
 	err = s.keys.WithProjectKeyVersion(ctx, orgID, projectID, keyRef, func(projectKey []byte, _ keymanagement.Reference) error {
 		var decryptErr error
-		plaintext, decryptErr = cryptography.Decrypt(old.Envelope, resourceContext(orgID, projectID, environmentID, secretID, old.VersionID), projectKey, old.ProjectKeyID, old.ProjectKeyVersion)
+		plaintext, decryptErr = cryptography.Decrypt(old.Envelope, resourceContext(orgID, projectID, environmentID, secretID, old.VersionID, old.Envelope.FormatVersion), projectKey, old.ProjectKeyID, old.ProjectKeyVersion)
 		return decryptErr
 	})
 	if err != nil {
@@ -340,7 +340,7 @@ func (s *Service) ReadVersionBytes(ctx context.Context, principalID, orgID, proj
 		keyRef := keymanagement.Reference{ID: stored.ProjectKeyID, Version: stored.ProjectKeyVersion}
 		useErr := s.keys.WithProjectKeyVersion(ctx, orgID, projectID, keyRef, func(projectKey []byte, _ keymanagement.Reference) error {
 			var decryptErr error
-			value, decryptErr = cryptography.Decrypt(stored.Envelope, resourceContext(orgID, projectID, environmentID, secretID, stored.VersionID), projectKey, stored.ProjectKeyID, stored.ProjectKeyVersion)
+			value, decryptErr = cryptography.Decrypt(stored.Envelope, resourceContext(orgID, projectID, environmentID, secretID, stored.VersionID, stored.Envelope.FormatVersion), projectKey, stored.ProjectKeyID, stored.ProjectKeyVersion)
 			return decryptErr
 		})
 		if useErr != nil {

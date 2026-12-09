@@ -17,13 +17,13 @@ import (
 	"github.com/rivergate-dev/rivergate/internal/anubis/signing"
 	"github.com/rivergate-dev/rivergate/internal/horus"
 	"github.com/rivergate-dev/rivergate/internal/osiris/observability"
-	"github.com/rivergate-dev/rivergate/internal/platform/recovery"
 	"github.com/rivergate-dev/rivergate/internal/platform/audit"
 	"github.com/rivergate-dev/rivergate/internal/platform/auth"
 	"github.com/rivergate-dev/rivergate/internal/platform/cache"
 	"github.com/rivergate-dev/rivergate/internal/platform/config"
 	"github.com/rivergate-dev/rivergate/internal/platform/database"
 	"github.com/rivergate-dev/rivergate/internal/platform/logging"
+	"github.com/rivergate-dev/rivergate/internal/platform/recovery"
 	"github.com/rivergate-dev/rivergate/internal/server"
 )
 
@@ -107,7 +107,7 @@ func run() error {
 	if err != nil {
 		return errors.New("configure dynamic credential service")
 	}
-	secretService, err := secrets.NewService(db, auditStore, identityStore, keyService, dynamicService)
+	secretService, err := secrets.NewService(db, auditStore, identityStore, keyService, dynamicService, cfg.AnubisCryptoMode)
 	if err != nil {
 		return errors.New("configure secret service")
 	}

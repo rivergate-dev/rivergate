@@ -29,7 +29,8 @@ Type: Inter; 24px page title, 14px section/card title, 13px nav, 12px labels and
 ```
 Rivergate        Overview
 Product          ANUBIS · Secrets Management & KMS   Access control   Keys and audit   HORUS · PKI & Certificate Management
-Administration   Platform administration   OSIRIS · Observability, Backup & Disaster Recovery   (system admins only)
+Product           OSIRIS · Organization Observability   (organization-scoped)
+Administration   Platform administration   Platform health and recovery   (system admins only)
 ```
 
 Organization picker lives in the top bar and applies to Overview and the Product group. Platform health is pinned to the sidebar foot and polls `/health/ready` every 15s.
@@ -44,17 +45,18 @@ Organization picker lives in the top bar and applies to Overview and the Product
 
 `Card`/`CardHeader`, `PageHeader`, `Stat`, `StatusPill`, `Alert`, `Meter`, `Button` (primary/secondary/ghost), `EmptyState`, `AppShell`.
 
-Charts: none yet. OSIRIS exposes only process-lifetime counters, so it uses stat tiles and a single-value `Meter` (PostgreSQL pool). Add time-series charts only once the API exposes history, following the dataviz rules (one axis, thin marks, legend, table view).
+OSIRIS uses compact bars for organization-scoped 30-day request trends and certificate expiry buckets, plus stat tiles for 24-hour outcomes and latency. Platform operations retains live pool meters and process-wide counters.
 
 ## Pages
 
 - **Overview:** service readiness, selected-organization totals, recent audit activity, and organization setup.
 - **ANUBIS:** secret versions and value access, policy management, key metadata and audit views. Secret values are revealed only by explicit, audited actions.
 - **HORUS:** CA hierarchy, CSR issuance, renewal and revocation, ACME accounts, Cloudflare DNS-01 setup and public certificate chains. CA private keys remain inside ANUBIS.
-- **OSIRIS:** Rivergate service telemetry, dependency and pool health, worker state, encrypted backup status, verification and isolated restore controls.
+- **OSIRIS:** organization-scoped ANUBIS/HORUS operation history, API performance, CA health, certificate expiry, current alerts and usage trends. Shared dependencies are labeled deployment-wide.
+- **Platform health and recovery:** system-admin-only process health, encrypted backup status, verification and isolated restore controls.
 - **Platform administration and authentication:** OIDC setup, identity access and administrator-only platform controls.
 
 ## Deferred
 
-- Historical time-series charts: OSIRIS currently exposes live and process-lifetime measurements; add charts when the API retains time-series data.
+- Native arbitrary log search and trace query: use an OTLP backend that enforces organization-scoped access before sharing trace visibility.
 - URL-addressable module views: dashboard selection is still in-memory state, so module views do not yet support deep links or browser back/forward navigation.

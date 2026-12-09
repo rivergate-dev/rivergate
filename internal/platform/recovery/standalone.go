@@ -20,9 +20,9 @@ import (
 // isolated empty database. It is intended for recovery when the source catalog
 // is unavailable.
 func RestoreStandalone(ctx context.Context, cfg config.Config, backupID, pgRestorePath string) (map[string]any, error) {
-	if !safeBackupID(backupID) || !filepath.IsAbs(cfg.OSIRISBackupDir) || !filepath.IsAbs(cfg.OSIRISBackupKeyFile) ||
-		!strings.HasPrefix(cfg.OSIRISRestoreDatabase, "rivergate_restore_") || cfg.OSIRISRestoreDatabase == cfg.Database.Name {
-		return nil, errors.New("OSIRIS standalone restore configuration is invalid")
+	if !safeBackupID(backupID) || !filepath.IsAbs(cfg.PlatformBackupDir) || !filepath.IsAbs(cfg.PlatformBackupKeyFile) ||
+		!strings.HasPrefix(cfg.PlatformRestoreDatabase, "rivergate_restore_") || cfg.PlatformRestoreDatabase == cfg.Database.Name {
+		return nil, errors.New("platform standalone restore configuration is invalid")
 	}
 	if pgRestorePath == "" {
 		var err error
@@ -31,16 +31,16 @@ func RestoreStandalone(ctx context.Context, cfg config.Config, backupID, pgResto
 			return nil, errors.New("pg_restore is unavailable")
 		}
 	}
-	if err := secureBackupDirectory(cfg.OSIRISBackupDir); err != nil {
+	if err := secureBackupDirectory(cfg.PlatformBackupDir); err != nil {
 		return nil, err
 	}
-	key, err := readEncryptionKey(cfg.OSIRISBackupKeyFile)
+	key, err := readEncryptionKey(cfg.PlatformBackupKeyFile)
 	if err != nil {
 		return nil, err
 	}
 	defer clear(key)
 
-	manifestPath := filepath.Join(cfg.OSIRISBackupDir, backupID+".manifest.json")
+	manifestPath := filepath.Join(cfg.PlatformBackupDir, backupID+".manifest.json")
 	manifestInfo, err := os.Lstat(manifestPath)
 	if err != nil || !manifestInfo.Mode().IsRegular() || manifestInfo.Mode()&os.ModeSymlink != 0 || manifestInfo.Mode().Perm()&0o077 != 0 {
 		return nil, errors.New("authenticated recovery manifest is unavailable or unsafe")
@@ -61,15 +61,15 @@ func RestoreStandalone(ctx context.Context, cfg config.Config, backupID, pgResto
 	if manifest.EncryptionKeyID != hex.EncodeToString(digest[:]) {
 		return nil, errors.New("configured backup key does not match the recovery manifest")
 	}
-	databasePath := filepath.Join(cfg.OSIRISBackupDir, backupID+".database.enc")
-	configPath := filepath.Join(cfg.OSIRISBackupDir, backupID+".config.enc")
+	databasePath := filepath.Join(cfg.PlatformBackupDir, backupID+".database.enc")
+	configPath := filepath.Join(cfg.PlatformBackupDir, backupID+".config.enc")
 	if err := verifyFileHash(databasePath, manifest.DatabaseCipherSHA256); err != nil {
 		return nil, errors.New("encrypted database backup digest verification failed")
 	}
 	if err := verifyFileHash(configPath, manifest.ConfigurationCipherSHA256); err != nil {
 		return nil, errors.New("encrypted configuration backup digest verification failed")
 	}
-	databasePlain, err := decryptToTemp(ctx, cfg.OSIRISBackupDir, databasePath, key, "database:"+backupID)
+	databasePlain, err := decryptToTemp(ctx, cfg.PlatformBackupDir, databasePath, key, "database:"+backupID)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +77,7 @@ func RestoreStandalone(ctx context.Context, cfg config.Config, backupID, pgResto
 	if err := verifyFileHash(databasePlain, manifest.DatabaseSHA256); err != nil {
 		return nil, errors.New("database backup authentication failed")
 	}
-	configPlain, err := decryptToTemp(ctx, cfg.OSIRISBackupDir, configPath, key, "configuration:"+backupID)
+	configPlain, err := decryptToTemp(ctx, cfg.PlatformBackupDir, configPath, key, "configuration:"+backupID)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +95,7 @@ func RestoreStandalone(ctx context.Context, cfg config.Config, backupID, pgResto
 	}
 
 	targetConfig := cfg.Database
-	targetConfig.Name = cfg.OSIRISRestoreDatabase
+	targetConfig.Name = cfg.PlatformRestoreDatabase
 	targetPool, err := postgres.NewPool(ctx, targetConfig)
 	if err != nil {
 		return nil, errors.New("connect to isolated restore database")
@@ -106,13 +106,13 @@ func RestoreStandalone(ctx context.Context, cfg config.Config, backupID, pgResto
 	}
 
 	service := &Service{cfg: cfg}
-	passFile, err := service.makePassFile(cfg.OSIRISRestoreDatabase)
+	passFile, err := service.makePassFile(cfg.PlatformRestoreDatabase)
 	if err != nil {
 		return nil, err
 	}
 	defer os.Remove(passFile)
-	command := exec.CommandContext(ctx, pgRestorePath, "--exit-on-error", "--no-owner", "--no-privileges", "--dbname", cfg.OSIRISRestoreDatabase, databasePlain)
-	command.Env = service.pgEnvironment(cfg.OSIRISRestoreDatabase, passFile)
+	command := exec.CommandContext(ctx, pgRestorePath, "--exit-on-error", "--no-owner", "--no-privileges", "--dbname", cfg.PlatformRestoreDatabase, databasePlain)
+	command.Env = service.pgEnvironment(cfg.PlatformRestoreDatabase, passFile)
 	command.Stdout, command.Stderr = nil, nil
 	if err := command.Run(); err != nil {
 		return nil, errors.New("PostgreSQL restore command failed; the isolated target may contain a partial restore")
@@ -128,7 +128,7 @@ func RestoreStandalone(ctx context.Context, cfg config.Config, backupID, pgResto
 		&organizations, &projects, &secrets, &keys, &authorities, &certificates); err != nil {
 		return nil, errors.New("read restored recovery inventory")
 	}
-	return map[string]any{"status": "restored", "backup_id": backupID, "target_database": cfg.OSIRISRestoreDatabase,
+	return map[string]any{"status": "restored", "backup_id": backupID, "target_database": cfg.PlatformRestoreDatabase,
 		"schema_version": schemaVersion, "organizations": organizations, "projects": projects,
 		"secret_versions": secrets, "key_records": keys, "certificate_authorities": authorities, "certificates": certificates,
 		"required_root_keys": manifest.RequiredRootKeys, "audit_signer_key_ids": manifest.AuditSignerKeyIDs}, nil

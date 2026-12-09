@@ -1,6 +1,6 @@
 # ADR-0016: OSIRIS — Observability, Backup & Disaster Recovery
 
-- **Status:** Product scope approved by owner on 2026-12-06; first recovery implementation accepted
+- **Status:** Superseded by [ADR-0018](0018-organization-scoped-osiris.md). Historical decision retained for context.
 - **Date:** 2026-12-06
 
 ## Context
@@ -37,4 +37,4 @@ The OSIRIS dashboard and Prometheus/OpenTelemetry exporters are implemented. The
 
 ## Consequences
 
-OSIRIS provides both live platform telemetry and the first configured backup/restore workflows. Its recovery point is not declared recoverable until required external key custody is available and an isolated restore exercise passes. The [disaster recovery architecture](../architecture/disaster-recovery.md) and [operations guide](../operations/osiris-recovery.md) describe the implementation boundary and operator requirements.
+This historical decision grouped observability and recovery together. ADR-0018 supersedes that product boundary. The [disaster recovery architecture](../architecture/disaster-recovery.md) and [platform recovery operations](../operations/platform-recovery.md) describe the current operator recovery boundary.

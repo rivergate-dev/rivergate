@@ -40,11 +40,11 @@ func (s *Service) Run(ctx context.Context) error {
 		return nil
 	}
 	if s.pgDump == "" || s.pgRestore == "" {
-		return errors.New("OSIRIS backup worker requires pg_dump and pg_restore")
+		return errors.New("platform backup worker requires pg_dump and pg_restore")
 	}
-	_, _ = s.pool.Exec(ctx, `UPDATE osiris_backup_jobs SET status='failed',error_code='worker_interrupted',completed_at=now()
+	_, _ = s.pool.Exec(ctx, `UPDATE platform_recovery_jobs SET status='failed',error_code='worker_interrupted',completed_at=now()
 		WHERE status='running' AND started_at < now()-interval '6 hours'`)
-	_, _ = s.pool.Exec(ctx, `UPDATE osiris_restore_exercises SET status='failed',completed_at=now()
+	_, _ = s.pool.Exec(ctx, `UPDATE platform_restore_exercises SET status='failed',completed_at=now()
 		WHERE status='running' AND started_at < now()-interval '6 hours'`)
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
@@ -78,24 +78,24 @@ func (s *Service) enqueueScheduled(ctx context.Context) error {
 	}
 	var needed bool
 	if err := tx.QueryRow(ctx, `SELECT NOT EXISTS(
-		SELECT 1 FROM osiris_backup_jobs WHERE job_type='backup' AND status IN ('queued','running')
+		SELECT 1 FROM platform_recovery_jobs WHERE job_type='backup' AND status IN ('queued','running')
 	) AND NOT EXISTS(
-		SELECT 1 FROM osiris_backups WHERE status='ready' AND created_at > now()-$1::interval
+		SELECT 1 FROM platform_backups WHERE status='ready' AND created_at > now()-$1::interval
 	) AND NOT EXISTS(
-		SELECT 1 FROM osiris_backup_jobs WHERE job_type='backup' AND status='failed' AND created_at > now()-$1::interval
-	)`, s.cfg.OSIRISBackupInterval.Std().String()).Scan(&needed); err != nil || !needed {
+		SELECT 1 FROM platform_recovery_jobs WHERE job_type='backup' AND status='failed' AND created_at > now()-$1::interval
+	)`, s.cfg.PlatformBackupInterval.Std().String()).Scan(&needed); err != nil || !needed {
 		return err
 	}
 	jobID, err := randomID()
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO osiris_backup_jobs(job_id,job_type,requested_by,status)
-		VALUES($1,'backup','osiris-scheduler','queued')`, jobID); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO platform_recovery_jobs(job_id,job_type,requested_by,status)
+		VALUES($1,'backup','platform-scheduler','queued')`, jobID); err != nil {
 		return err
 	}
-	if err := s.audit.AppendInTransaction(ctx, tx, audit.Event{Organization: systemAuditOrganization, ActorType: "osiris-worker", ActorID: "rivergate-worker",
-		Action: "osiris.backup.schedule", ResourceType: "osiris-backup-job", ResourceID: jobID, Outcome: "success", RequestID: jobID}); err != nil {
+	if err := s.audit.AppendInTransaction(ctx, tx, audit.Event{Organization: systemAuditOrganization, ActorType: "platform-worker", ActorID: "rivergate-worker",
+		Action: "platform.backup.schedule", ResourceType: "platform-recovery-job", ResourceID: jobID, Outcome: "success", RequestID: jobID}); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -108,7 +108,7 @@ func (s *Service) runOne(ctx context.Context) error {
 	}
 	defer tx.Rollback(ctx)
 	var job Job
-	err = tx.QueryRow(ctx, `SELECT job_id,job_type,COALESCE(backup_id,''),requested_by FROM osiris_backup_jobs
+	err = tx.QueryRow(ctx, `SELECT job_id,job_type,COALESCE(backup_id,''),requested_by FROM platform_recovery_jobs
 		WHERE status='queued' ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&job.ID, &job.Type, &job.BackupID, &job.RequestedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -116,12 +116,12 @@ func (s *Service) runOne(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE osiris_backup_jobs SET status='running',started_at=now() WHERE job_id=$1`, job.ID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE platform_recovery_jobs SET status='running',started_at=now() WHERE job_id=$1`, job.ID); err != nil {
 		return err
 	}
 	if job.Type == "restore_test" {
-		if _, err := tx.Exec(ctx, `INSERT INTO osiris_restore_exercises(exercise_id,job_id,backup_id,target_database,status)
-			VALUES($1,$2,$3,$4,'running')`, job.ID, job.ID, job.BackupID, s.cfg.OSIRISRestoreDatabase); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO platform_restore_exercises(exercise_id,job_id,backup_id,target_database,status)
+			VALUES($1,$2,$3,$4,'running')`, job.ID, job.ID, job.BackupID, s.cfg.PlatformRestoreDatabase); err != nil {
 			return err
 		}
 	}
@@ -142,7 +142,7 @@ func (s *Service) runOne(ctx context.Context) error {
 	case "restore_test":
 		result, runErr = s.restoreExercise(jobCtx, job)
 	default:
-		runErr = errors.New("unknown OSIRIS job")
+		runErr = errors.New("unknown platform recovery job")
 	}
 	errorCode := ""
 	status := "completed"
@@ -153,7 +153,7 @@ func (s *Service) runOne(ctx context.Context) error {
 	resultJSON, _ := json.Marshal(result)
 	finishCtx, finishCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer finishCancel()
-	_, finishErr := s.pool.Exec(finishCtx, `UPDATE osiris_backup_jobs SET status=$2,error_code=NULLIF($3,''),result=$4,completed_at=now() WHERE job_id=$1`, job.ID, status, errorCode, resultJSON)
+	_, finishErr := s.pool.Exec(finishCtx, `UPDATE platform_recovery_jobs SET status=$2,error_code=NULLIF($3,''),result=$4,completed_at=now() WHERE job_id=$1`, job.ID, status, errorCode, resultJSON)
 	if finishErr != nil {
 		return finishErr
 	}
@@ -162,7 +162,7 @@ func (s *Service) runOne(ctx context.Context) error {
 		if runErr != nil {
 			restoreStatus = "failed"
 		}
-		_, _ = s.pool.Exec(finishCtx, `UPDATE osiris_restore_exercises SET status=$2,report=$3,completed_at=now() WHERE exercise_id=$1`, job.ID, restoreStatus, resultJSON)
+		_, _ = s.pool.Exec(finishCtx, `UPDATE platform_restore_exercises SET status=$2,report=$3,completed_at=now() WHERE exercise_id=$1`, job.ID, restoreStatus, resultJSON)
 	}
 	outcome := "success"
 	if runErr != nil {
@@ -170,7 +170,7 @@ func (s *Service) runOne(ctx context.Context) error {
 	}
 	auditErr := s.appendWorkerAudit(finishCtx, job, outcome)
 	if s.jobObserver != nil {
-		s.jobObserver("osiris_recovery", time.Since(started), runErr == nil && finishErr == nil && auditErr == nil, errors.Join(runErr, finishErr, auditErr))
+		s.jobObserver("platform_recovery", time.Since(started), runErr == nil && finishErr == nil && auditErr == nil, errors.Join(runErr, finishErr, auditErr))
 	}
 	return errors.Join(runErr, finishErr, auditErr)
 }
@@ -188,8 +188,8 @@ func boundedErrorCode(kind string, err error) string {
 }
 
 func (s *Service) appendWorkerAudit(ctx context.Context, job Job, outcome string) error {
-	return s.audit.Append(ctx, audit.Event{Organization: systemAuditOrganization, ActorType: "osiris-worker", ActorID: "rivergate-worker",
-		Action: "osiris." + strings.ReplaceAll(job.Type, "_", ".") + ".complete", ResourceType: "osiris-backup-job", ResourceID: job.ID, Outcome: outcome, RequestID: job.ID})
+	return s.audit.Append(ctx, audit.Event{Organization: systemAuditOrganization, ActorType: "platform-worker", ActorID: "rivergate-worker",
+		Action: "platform.recovery." + strings.ReplaceAll(job.Type, "_", ".") + ".complete", ResourceType: "platform-recovery-job", ResourceID: job.ID, Outcome: outcome, RequestID: job.ID})
 }
 
 func (s *Service) createBackup(ctx context.Context, job Job) (map[string]any, error) {
@@ -202,12 +202,12 @@ func (s *Service) createBackup(ctx context.Context, job Job) (map[string]any, er
 		return nil, err
 	}
 	defer os.Remove(passFile)
-	databaseTemp, err := os.CreateTemp(s.cfg.OSIRISBackupDir, ".database-*.enc.tmp")
+	databaseTemp, err := os.CreateTemp(s.cfg.PlatformBackupDir, ".database-*.enc.tmp")
 	if err != nil {
 		return nil, errors.New("create encrypted backup destination")
 	}
 	databaseTempName := databaseTemp.Name()
-	databaseFinal := filepath.Join(s.cfg.OSIRISBackupDir, id+".database.enc")
+	databaseFinal := filepath.Join(s.cfg.PlatformBackupDir, id+".database.enc")
 	defer func() { _ = databaseTemp.Close(); _ = os.Remove(databaseTempName) }()
 	if err := databaseTemp.Chmod(0o600); err != nil {
 		return nil, errors.New("protect encrypted backup destination")
@@ -255,7 +255,7 @@ func (s *Service) createBackup(ctx context.Context, job Job) (map[string]any, er
 		return nil, errors.New("encode recoverable deployment configuration")
 	}
 	configHash := sha256.Sum256(configuration)
-	configFinal := filepath.Join(s.cfg.OSIRISBackupDir, id+".config.enc")
+	configFinal := filepath.Join(s.cfg.PlatformBackupDir, id+".config.enc")
 	configHashCipher, configCipherBytes, err := encryptFileBytes(configFinal, configuration, s.key, "configuration:"+id)
 	if err != nil {
 		return nil, err
@@ -282,7 +282,7 @@ func (s *Service) createBackup(ctx context.Context, job Job) (map[string]any, er
 	if err != nil {
 		return nil, errors.New("encode backup manifest")
 	}
-	manifestFinal := filepath.Join(s.cfg.OSIRISBackupDir, id+".manifest.json")
+	manifestFinal := filepath.Join(s.cfg.PlatformBackupDir, id+".manifest.json")
 	if err := writeProtectedFile(manifestFinal, manifestJSON); err != nil {
 		return nil, err
 	}
@@ -300,11 +300,11 @@ func (s *Service) createBackup(ctx context.Context, job Job) (map[string]any, er
 		return nil, errors.New("save backup catalog")
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `UPDATE osiris_backup_jobs SET backup_id=$2 WHERE job_id=$1`, job.ID, id); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE platform_recovery_jobs SET backup_id=$2 WHERE job_id=$1`, job.ID, id); err != nil {
 		_ = os.Remove(manifestFinal)
 		return nil, errors.New("save backup catalog")
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO osiris_backups(backup_id,job_id,status,database_file,config_file,manifest,encrypted_bytes)
+	if _, err := tx.Exec(ctx, `INSERT INTO platform_backups(backup_id,job_id,status,database_file,config_file,manifest,encrypted_bytes)
 		VALUES($1,$2,'ready',$3,$4,$5,$6)`, id, job.ID, filepath.Base(databaseFinal), filepath.Base(configFinal), manifestForDB, encryptedBytes); err != nil {
 		_ = os.Remove(manifestFinal)
 		return nil, errors.New("save backup catalog")
@@ -323,7 +323,7 @@ func (s *Service) verifyBackup(ctx context.Context, id string) (map[string]any, 
 	if err != nil {
 		return nil, err
 	}
-	manifestPath := filepath.Join(s.cfg.OSIRISBackupDir, id+".manifest.json")
+	manifestPath := filepath.Join(s.cfg.PlatformBackupDir, id+".manifest.json")
 	manifestInfo, err := os.Lstat(manifestPath)
 	if err != nil || !manifestInfo.Mode().IsRegular() || manifestInfo.Mode()&os.ModeSymlink != 0 ||
 		manifestInfo.Mode().Perm()&0o077 != 0 || !ownedByEffectiveUser(manifestInfo) {
@@ -344,8 +344,8 @@ func (s *Service) verifyBackup(ctx context.Context, id string) (map[string]any, 
 	if !manifestsEqual(diskManifest, backup.Manifest) {
 		return nil, errors.New("backup catalog does not match the authenticated manifest")
 	}
-	databasePath, configPath := filepath.Join(s.cfg.OSIRISBackupDir, id+".database.enc"), filepath.Join(s.cfg.OSIRISBackupDir, id+".config.enc")
-	databasePlain, err := decryptToTemp(ctx, s.cfg.OSIRISBackupDir, databasePath, s.key, "database:"+id)
+	databasePath, configPath := filepath.Join(s.cfg.PlatformBackupDir, id+".database.enc"), filepath.Join(s.cfg.PlatformBackupDir, id+".config.enc")
+	databasePlain, err := decryptToTemp(ctx, s.cfg.PlatformBackupDir, databasePath, s.key, "database:"+id)
 	if err != nil {
 		return nil, err
 	}
@@ -359,7 +359,7 @@ func (s *Service) verifyBackup(ctx context.Context, id string) (map[string]any, 
 	if err := verifyFileHash(configPath, backup.Manifest.ConfigurationCipherSHA256); err != nil {
 		return nil, err
 	}
-	configurationPlain, err := decryptToTemp(ctx, s.cfg.OSIRISBackupDir, configPath, s.key, "configuration:"+id)
+	configurationPlain, err := decryptToTemp(ctx, s.cfg.PlatformBackupDir, configPath, s.key, "configuration:"+id)
 	if err != nil {
 		return nil, err
 	}
@@ -372,14 +372,14 @@ func (s *Service) verifyBackup(ctx context.Context, id string) (map[string]any, 
 	if err := command.Run(); err != nil {
 		return nil, errors.New("PostgreSQL archive integrity check failed")
 	}
-	if _, err := s.pool.Exec(ctx, `UPDATE osiris_backups SET verified_at=now(),status='ready' WHERE backup_id=$1`, id); err != nil {
+	if _, err := s.pool.Exec(ctx, `UPDATE platform_backups SET verified_at=now(),status='ready' WHERE backup_id=$1`, id); err != nil {
 		return nil, errors.New("record backup verification")
 	}
 	return map[string]any{"backup_id": id, "verified": true, "database_archive": "valid", "configuration_archive": "valid", "manifest": "authenticated"}, nil
 }
 
 func (s *Service) restoreExercise(ctx context.Context, job Job) (map[string]any, error) {
-	if s.cfg.OSIRISRestoreDatabase == "" || s.cfg.OSIRISRestoreDatabase == s.cfg.Database.Name {
+	if s.cfg.PlatformRestoreDatabase == "" || s.cfg.PlatformRestoreDatabase == s.cfg.Database.Name {
 		return nil, errors.New("isolated restore target is not configured")
 	}
 	if _, err := s.verifyBackup(ctx, job.BackupID); err != nil {
@@ -389,20 +389,20 @@ func (s *Service) restoreExercise(ctx context.Context, job Job) (map[string]any,
 	if err != nil {
 		return nil, err
 	}
-	archivePath := filepath.Join(s.cfg.OSIRISBackupDir, job.BackupID+".database.enc")
-	plainPath, err := decryptToTemp(ctx, s.cfg.OSIRISBackupDir, archivePath, s.key, "database:"+job.BackupID)
+	archivePath := filepath.Join(s.cfg.PlatformBackupDir, job.BackupID+".database.enc")
+	plainPath, err := decryptToTemp(ctx, s.cfg.PlatformBackupDir, archivePath, s.key, "database:"+job.BackupID)
 	if err != nil {
 		return nil, err
 	}
 	defer os.Remove(plainPath)
-	passFile, err := s.makePassFile(s.cfg.OSIRISRestoreDatabase)
+	passFile, err := s.makePassFile(s.cfg.PlatformRestoreDatabase)
 	if err != nil {
 		return nil, err
 	}
 	defer os.Remove(passFile)
 
 	targetConfig := s.cfg.Database
-	targetConfig.Name = s.cfg.OSIRISRestoreDatabase
+	targetConfig.Name = s.cfg.PlatformRestoreDatabase
 	targetPool, err := postgres.NewPool(ctx, targetConfig)
 	if err != nil {
 		return nil, errors.New("connect to isolated restore database")
@@ -411,8 +411,8 @@ func (s *Service) restoreExercise(ctx context.Context, job Job) (map[string]any,
 	if err := ensureEmptyRestoreDatabase(ctx, targetPool); err != nil {
 		return nil, err
 	}
-	command := exec.CommandContext(ctx, s.pgRestore, "--exit-on-error", "--no-owner", "--no-privileges", "--dbname", s.cfg.OSIRISRestoreDatabase, plainPath)
-	command.Env = s.pgEnvironment(s.cfg.OSIRISRestoreDatabase, passFile)
+	command := exec.CommandContext(ctx, s.pgRestore, "--exit-on-error", "--no-owner", "--no-privileges", "--dbname", s.cfg.PlatformRestoreDatabase, plainPath)
+	command.Env = s.pgEnvironment(s.cfg.PlatformRestoreDatabase, passFile)
 	command.Stdout, command.Stderr = io.Discard, io.Discard
 	if err := command.Run(); err != nil {
 		return nil, errors.New("PostgreSQL restore command failed")
@@ -554,9 +554,9 @@ func verifySecretEnvelopeSample(ctx context.Context, pool *pgxpool.Pool, keys *k
 }
 
 func (s *Service) applyRetention(ctx context.Context) {
-	rows, err := s.pool.Query(ctx, `SELECT b.backup_id FROM osiris_backups b WHERE b.status='ready'
-		AND NOT EXISTS(SELECT 1 FROM osiris_backup_jobs j WHERE j.backup_id=b.backup_id AND j.status IN ('queued','running'))
-		ORDER BY b.created_at DESC OFFSET $1`, s.cfg.OSIRISBackupRetention)
+	rows, err := s.pool.Query(ctx, `SELECT b.backup_id FROM platform_backups b WHERE b.status='ready'
+		AND NOT EXISTS(SELECT 1 FROM platform_recovery_jobs j WHERE j.backup_id=b.backup_id AND j.status IN ('queued','running'))
+		ORDER BY b.created_at DESC OFFSET $1`, s.cfg.PlatformBackupRetention)
 	if err != nil {
 		return
 	}
@@ -576,12 +576,12 @@ func (s *Service) applyRetention(ctx context.Context) {
 		return
 	}
 	for _, id := range ids {
-		if _, err := tx.Exec(ctx, `UPDATE osiris_backups SET status='missing' WHERE backup_id=$1 AND status='ready'`, id); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE platform_backups SET status='missing' WHERE backup_id=$1 AND status='ready'`, id); err != nil {
 			_ = tx.Rollback(ctx)
 			return
 		}
-		if err := s.audit.AppendInTransaction(ctx, tx, audit.Event{Organization: systemAuditOrganization, ActorType: "osiris-worker", ActorID: "rivergate-worker",
-			Action: "osiris.backup.retention", ResourceType: "osiris-backup", ResourceID: id, Outcome: "expired", RequestID: id}); err != nil {
+		if err := s.audit.AppendInTransaction(ctx, tx, audit.Event{Organization: systemAuditOrganization, ActorType: "platform-worker", ActorID: "rivergate-worker",
+			Action: "platform.backup.retention", ResourceType: "platform-backup", ResourceID: id, Outcome: "expired", RequestID: id}); err != nil {
 			_ = tx.Rollback(ctx)
 			return
 		}
@@ -590,9 +590,9 @@ func (s *Service) applyRetention(ctx context.Context) {
 		return
 	}
 	for _, id := range ids {
-		_ = os.Remove(filepath.Join(s.cfg.OSIRISBackupDir, id+".database.enc"))
-		_ = os.Remove(filepath.Join(s.cfg.OSIRISBackupDir, id+".config.enc"))
-		_ = os.Remove(filepath.Join(s.cfg.OSIRISBackupDir, id+".manifest.json"))
+		_ = os.Remove(filepath.Join(s.cfg.PlatformBackupDir, id+".database.enc"))
+		_ = os.Remove(filepath.Join(s.cfg.PlatformBackupDir, id+".config.enc"))
+		_ = os.Remove(filepath.Join(s.cfg.PlatformBackupDir, id+".manifest.json"))
 	}
 }
 

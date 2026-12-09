@@ -46,7 +46,7 @@ Recommended internal package responsibilities:
 - `anubis/encryption`: envelope format, AES-GCM, canonical AAD, bounds and wrapping primitives.
 - `anubis/kms` and `anubis/kms/keyprovider`: key metadata/hierarchy service, project/org/root rewrap jobs, organization KEK access for provider-config wrapping, deployment root pinning and local root-key provider. External KMS/HSM adapters remain future work.
 - `anubis/dynamic`: provider interface, PostgreSQL adapter, encrypted target configuration and durable lease lifecycle. Additional providers remain future work.
-- `osiris/observability`: current Rivergate health, metrics, logs and traces implementation. Backup orchestration, recovery catalog, restore verification and key recovery remain planned.
+- `osiris/observability`: organization-scoped ANUBIS/HORUS activity, API measurements, certificate lifecycle health, alerts and shared service status. Platform backup orchestration and restore verification are owned by `platform/recovery`.
 - `horus`: CA policy, ANUBIS-backed signing orchestration, certificate inventory, renewal/revocation, CRL/OCSP and Cloudflare DNS-01 ACME operations. The sibling Kubernetes Operator handles leaf key generation and TLS Secret delivery. Current implementation limits are in [ADR-0015](../decisions/0015-horus-pki.md).
 - `platform/httpx`, `platform/logging`, `platform/config` and `platform/migrations`: shared runtime plumbing. The existing migration directory remains embedded here so forward-only checksums and migration identity stay intact.
 - `server` and `worker`: process composition and lifecycle; module packages own domain rules.

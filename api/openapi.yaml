@@ -21,7 +21,8 @@ tags:
   - name: ANUBIS Dynamic Credentials
   - name: HORUS PKI
   - name: OSIRIS Observability
-  - name: OSIRIS Recovery
+  - name: Platform Operations
+  - name: Platform Recovery
 security:
   - BearerToken: []
   - BrowserSession: []
@@ -43,12 +44,12 @@ paths:
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/system/observability:
     get:
-      tags: [OSIRIS Observability]
+      tags: [Platform Operations]
       operationId: getSystemObservabilityOverview
       security:
         - BrowserSession: []
-      summary: Read live OSIRIS health and API process measurements
-      description: Restricted to Rivergate system administrators. Values are current/process-lifetime only and contain no secret or tenant identifiers.
+      summary: Read deployment-wide Rivergate service health
+      description: Restricted to Rivergate system administrators. This deployment-level view is separate from organization-scoped OSIRIS dashboards.
       responses:
         '200':
           description: Live component health, API process counters, PostgreSQL and Redis pool snapshots, aggregate rotation state and worker job outcomes
@@ -57,30 +58,30 @@ paths:
               schema: { $ref: '#/components/schemas/ObservabilityOverview' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-  /api/v1/system/osiris/recovery/:
+  /api/v1/system/recovery/:
     get:
-      tags: [OSIRIS Recovery]
-      operationId: getOSIRISRecoveryStatus
+      tags: [Platform Recovery]
+      operationId: getPlatformRecoveryStatus
       security: [{ BrowserSession: [] }]
-      summary: Read encrypted backup and recovery status
+      summary: Read encrypted platform backup and recovery status
       description: System-admin only. Reports key references and fingerprints, never key bytes.
       responses:
-        '200': { description: Recovery configuration and status, content: { application/json: { schema: { $ref: '#/components/schemas/OSIRISRecoveryStatus' } } } }
+        '200': { description: Recovery configuration and status, content: { application/json: { schema: { $ref: '#/components/schemas/PlatformRecoveryStatus' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-  /api/v1/system/osiris/recovery/backups:
+  /api/v1/system/recovery/backups:
     get:
-      tags: [OSIRIS Recovery]
-      operationId: listOSIRISBackups
+      tags: [Platform Recovery]
+      operationId: listPlatformBackups
       security: [{ BrowserSession: [] }]
       summary: List encrypted recovery points
       responses:
-        '200': { description: Recovery catalog, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: '#/components/schemas/OSIRISBackup' } } } } } } }
+        '200': { description: Recovery catalog, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: '#/components/schemas/PlatformBackup' } } } } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
-      tags: [OSIRIS Recovery]
-      operationId: createOSIRISBackup
+      tags: [Platform Recovery]
+      operationId: createPlatformBackup
       security: [{ BrowserSession: [] }]
       parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
       summary: Queue an encrypted PostgreSQL and configuration backup
@@ -88,20 +89,20 @@ paths:
         '202': { $ref: '#/components/responses/Created' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-  /api/v1/system/osiris/recovery/jobs:
+  /api/v1/system/recovery/jobs:
     get:
-      tags: [OSIRIS Recovery]
-      operationId: listOSIRISRecoveryJobs
+      tags: [Platform Recovery]
+      operationId: listPlatformRecoveryJobs
       security: [{ BrowserSession: [] }]
       summary: List backup, verification and restore-test jobs
       responses:
         '200': { description: Recent recovery jobs }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-  /api/v1/system/osiris/recovery/backups/{backup}/verify:
+  /api/v1/system/recovery/backups/{backup}/verify:
     post:
-      tags: [OSIRIS Recovery]
-      operationId: verifyOSIRISBackup
+      tags: [Platform Recovery]
+      operationId: verifyPlatformBackup
       security: [{ BrowserSession: [] }]
       parameters:
         - { name: backup, in: path, required: true, schema: { type: string, pattern: '^[a-f0-9]{32}$' } }
@@ -111,10 +112,10 @@ paths:
         '202': { $ref: '#/components/responses/Created' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-  /api/v1/system/osiris/recovery/backups/{backup}/restore-tests:
+  /api/v1/system/recovery/backups/{backup}/restore-tests:
     post:
-      tags: [OSIRIS Recovery]
-      operationId: runOSIRISRestoreExercise
+      tags: [Platform Recovery]
+      operationId: runPlatformRestoreExercise
       security: [{ BrowserSession: [] }]
       parameters:
         - { name: backup, in: path, required: true, schema: { type: string, pattern: '^[a-f0-9]{32}$' } }
@@ -539,6 +540,18 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/Resource' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/organizations/{organization}/osiris/overview:
+    parameters: [{ $ref: '#/components/parameters/Organization' }]
+    get:
+      tags: [OSIRIS Observability]
+      operationId: getOrganizationOSIRISOverview
+      summary: Read organization-scoped ANUBIS, HORUS and API telemetry
+      description: Requires the observability.read organization action. The server authorizes the principal against the organization before querying tenant-filtered history. Secret values, actor IDs, resource IDs and credentials are never returned.
+      responses:
+        '200': { description: Organization-scoped telemetry, content: { application/json: { schema: { $ref: '#/components/schemas/OrganizationOSIRISOverview' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/organizations/{organization}/members:
     parameters: [{ $ref: '#/components/parameters/Organization' }]
     get:
@@ -1918,6 +1931,83 @@ components:
         active_alerts:
           type: array
           items: { type: string }
+    OrganizationOSIRISOverview:
+      type: object
+      required: [sampled_at, api, usage_trend, anubis, horus, authorities, expired_certificates, expiry_timeline, events, components, alerts]
+      properties:
+        sampled_at: { type: string, format: date-time }
+        api:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/OrganizationRequestSummary' }
+        usage_trend:
+          type: array
+          items: { $ref: '#/components/schemas/OrganizationDailyUsage' }
+        anubis:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/OrganizationOperationSummary' }
+        horus:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/OrganizationOperationSummary' }
+        authorities:
+          type: array
+          items: { $ref: '#/components/schemas/OrganizationAuthorityHealth' }
+        expired_certificates: { type: integer, minimum: 0 }
+        expiry_timeline:
+          type: array
+          items: { $ref: '#/components/schemas/CertificateExpiryBucket' }
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/OrganizationTelemetryEvent' }
+        components:
+          type: array
+          items: { $ref: '#/components/schemas/ComponentStatus' }
+        alerts:
+          type: array
+          items: { type: string }
+    OrganizationRequestSummary:
+      type: object
+      required: [requests_24_hours, average_ms, p95_ms]
+      properties:
+        requests_24_hours: { type: integer, minimum: 0, description: Successful authorized organization-scoped requests only. Client errors are excluded so cross-tenant probes cannot alter another organization's dashboard; operation failures are counted from tenant audit events. }
+        average_ms: { type: number, minimum: 0 }
+        p95_ms: { type: number, minimum: 0 }
+    OrganizationOperationSummary:
+      type: object
+      required: [operations_24_hours, failures_24_hours]
+      properties:
+        operations_24_hours: { type: integer, minimum: 0 }
+        failures_24_hours: { type: integer, minimum: 0 }
+    OrganizationDailyUsage:
+      type: object
+      required: [date, component, requests]
+      properties:
+        date: { type: string, format: date-time }
+        component: { type: string, enum: [anubis, horus] }
+        requests: { type: integer, minimum: 0 }
+    OrganizationAuthorityHealth:
+      type: object
+      required: [kind, status, count]
+      properties:
+        kind: { type: string, enum: [root, intermediate, external] }
+        status: { type: string, enum: [active, disabled, revoked, destroyed] }
+        count: { type: integer, minimum: 0 }
+    CertificateExpiryBucket:
+      type: object
+      required: [date, count]
+      properties:
+        date: { type: string, format: date-time }
+        count: { type: integer, minimum: 0 }
+    OrganizationTelemetryEvent:
+      type: object
+      required: [occurred_at, component, action, outcome]
+      properties:
+        occurred_at: { type: string, format: date-time }
+        component: { type: string, enum: [anubis, horus] }
+        action: { type: string, maxLength: 128 }
+        outcome: { type: string, maxLength: 32 }
+        route: { type: string, maxLength: 512 }
+        duration_ms: { type: number, minimum: 0 }
+        trace_id: { type: string, pattern: '^[0-9a-f]{32}$' }
     ProcessTelemetry:
       type: object
       required: [service, started_at, uptime_seconds, requests_since_start, server_errors_since_start, average_request_seconds, otlp_export_configured, otlp_logs_configured, otlp_metrics_configured, otlp_traces_configured, prometheus_scrape_configured, secret_operations_since_start, secret_failures_since_start, key_operations_since_start, key_failures_since_start, horus_operations_since_start, horus_failures_since_start]
@@ -1950,7 +2040,7 @@ components:
         issued_last_24_hours: { type: integer, minimum: 0 }
         renewed_last_24_hours: { type: integer, minimum: 0 }
         revoked_last_24_hours: { type: integer, minimum: 0 }
-    OSIRISRecoveryStatus:
+    PlatformRecoveryStatus:
       type: object
       properties:
         enabled: { type: boolean }
@@ -1966,7 +2056,7 @@ components:
         latest_verified_at: { type: string, format: date-time }
         pending_jobs: { type: integer }
         recovery_notice: { type: string }
-    OSIRISBackup:
+    PlatformBackup:
       type: object
       properties:
         id: { type: string }
@@ -2030,7 +2120,7 @@ components:
       type: object
       required: [kind, runs, failures, worked_batches, average_duration_seconds]
       properties:
-        kind: { type: string, enum: [audit_checkpoint, project_key_rotation, key_hierarchy_rotation, dynamic_credential_expiry, secret_rotation_schedule, osiris_recovery] }
+        kind: { type: string, enum: [audit_checkpoint, project_key_rotation, key_hierarchy_rotation, dynamic_credential_expiry, secret_rotation_schedule, platform_recovery] }
         runs: { type: integer, minimum: 0 }
         failures: { type: integer, minimum: 0 }
         worked_batches: { type: integer, minimum: 0 }

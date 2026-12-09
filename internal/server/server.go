@@ -9,7 +9,7 @@ import (
 	"github.com/rivergate-dev/rivergate/internal/anubis/secrets"
 	"github.com/rivergate-dev/rivergate/internal/horus"
 	"github.com/rivergate-dev/rivergate/internal/osiris/observability"
-	"github.com/rivergate-dev/rivergate/internal/osiris/recovery"
+	"github.com/rivergate-dev/rivergate/internal/platform/recovery"
 	"github.com/rivergate-dev/rivergate/internal/platform/auth"
 	"github.com/rivergate-dev/rivergate/internal/platform/httpx"
 )
@@ -34,6 +34,9 @@ func NewHandler(logger *slog.Logger, database, redis httpx.Dependency, auth *ide
 	}
 	if secretAPI != nil {
 		secretAPI.Register(r)
+		if telemetry != nil {
+			secretAPI.RegisterOSIRIS(r, telemetry, redis, workerHealthURL)
+		}
 	}
 	if horusAPI != nil {
 		horusAPI.Register(r)

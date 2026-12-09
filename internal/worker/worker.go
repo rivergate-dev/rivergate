@@ -14,11 +14,11 @@ import (
 	"github.com/rivergate-dev/rivergate/internal/anubis/kms/keyprovider"
 	"github.com/rivergate-dev/rivergate/internal/anubis/secrets"
 	"github.com/rivergate-dev/rivergate/internal/osiris/observability"
-	"github.com/rivergate-dev/rivergate/internal/osiris/recovery"
 	"github.com/rivergate-dev/rivergate/internal/platform/audit"
 	"github.com/rivergate-dev/rivergate/internal/platform/audit/signing"
 	"github.com/rivergate-dev/rivergate/internal/platform/config"
 	"github.com/rivergate-dev/rivergate/internal/platform/httpx"
+	"github.com/rivergate-dev/rivergate/internal/platform/recovery"
 )
 
 // Run provides the worker lifecycle, health surface, and signed audit checkpoints.
@@ -46,12 +46,12 @@ func Run(ctx context.Context, logger *slog.Logger, database *pgxpool.Pool, redis
 	}
 	recoveryService, err := recovery.NewService(database, auditStore, cfg, root)
 	if err != nil {
-		return errors.New("configure OSIRIS recovery worker")
+		return errors.New("configure platform recovery worker")
 	}
 	defer recoveryService.Close()
 	recoveryService.SetAuditSigner(signer)
 	recoveryService.SetJobObserver(func(_ string, duration time.Duration, worked bool, err error) {
-		telemetry.RecordJobPass("osiris_recovery", duration, worked, err)
+		telemetry.RecordJobPass("platform_recovery", duration, worked, err)
 	})
 	dynamicService, err := dynamiccredentials.NewService(database, keyService, auditStore,
 		func(providerConfig dynamiccredentials.ProviderConfig) (dynamiccredentials.Provider, error) {
@@ -91,6 +91,7 @@ func Run(ctx context.Context, logger *slog.Logger, database *pgxpool.Pool, redis
 	dynamicDone := make(chan struct{})
 	secretRotationDone := make(chan struct{})
 	recoveryDone := make(chan struct{})
+	requestRetentionDone := make(chan struct{})
 	observeJob := func(kind string) func(time.Duration, bool, error) {
 		return func(duration time.Duration, worked bool, err error) {
 			telemetry.RecordJobPass(kind, duration, worked, err)
@@ -139,7 +140,13 @@ func Run(ctx context.Context, logger *slog.Logger, database *pgxpool.Pool, redis
 	go func() {
 		defer close(recoveryDone)
 		if err := recoveryService.Run(workerCtx); err != nil {
-			logger.Error("OSIRIS recovery worker stopped")
+			logger.Error("platform recovery worker stopped")
+		}
+	}()
+	go func() {
+		defer close(requestRetentionDone)
+		if err := observability.RunOrganizationRequestRetention(workerCtx, database); err != nil {
+			logger.Error("OSIRIS request retention worker stopped")
 		}
 	}()
 	defer func() {
@@ -150,6 +157,7 @@ func Run(ctx context.Context, logger *slog.Logger, database *pgxpool.Pool, redis
 		<-dynamicDone
 		<-secretRotationDone
 		<-recoveryDone
+		<-requestRetentionDone
 	}()
 	logger.Info("worker process started", "project_key_rotation", true, "key_hierarchy_rotation", true,
 		"dynamic_credential_expiry", true, "secret_rotation_scheduler", true, "audit_checkpoints", true)

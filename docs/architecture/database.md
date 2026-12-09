@@ -1,6 +1,6 @@
 # Database architecture
 
-**Status:** The current schema includes ANUBIS tenant, secret, key, policy, identity and audit data; dynamic credential metadata; HORUS CA/certificate inventory; and OSIRIS recovery jobs, backup catalog and restore exercises. Migrations `000010`–`000014` add rotation and Kubernetes workload identity state; `000017`–`000020` add ANUBIS KMS/provider features; `000021_horus_pki.sql` adds HORUS; and `000022_osiris_recovery.sql` adds OSIRIS recovery records. Provider-neutral cloud workload identity remains planned in ADR-0014.
+**Status:** The current schema includes ANUBIS tenant, secret, key, policy, identity and audit data; dynamic credential metadata; HORUS CA/certificate inventory; platform recovery jobs/catalog; and the OSIRIS tenant request projection. Migrations `000010`–`000014` add rotation and Kubernetes workload identity state; `000017`–`000020` add ANUBIS KMS/provider features; `000021_horus_pki.sql` adds HORUS; `000022_osiris_recovery.sql` is the historical recovery schema, `000023_osiris_tenant_observability.sql` adds organization-scoped request measurements, and `000024_platform_recovery.sql` renames recovery records to the platform namespace. Provider-neutral cloud workload identity remains planned in ADR-0014.
 
 ## Principles
 
@@ -29,6 +29,7 @@ Current migrations also create audit heads/events/checkpoints, key metadata, loc
 | `organization_memberships` | `(organization_id,principal_id)` unique, role/status, tenant and identity FKs; machine role is association-only and grants no actions |
 | `system_role_bindings` | audited `system_admin` grant, first OIDC administrator explicitly handed off by the local bootstrap administrator; no secret-value permission |
 | `policy_bindings` | organization/project/environment/secret scoped principal role bindings; child resources inherit parent bindings; default-deny action policy |
+| `osiris_request_events` | organization-scoped component, bounded route template, status class, duration, trace ID and timestamp; 90-day retention; no request body, actor ID or resource ID |
 | `auth_sessions` | SHA-256 session and CSRF verifiers, identity, expiry and revocation; no raw browser token |
 | `api_tokens` | principal-bound token ID, SHA-256 verifier, name, expiry and revocation; raw bearer token is returned once and never stored |
 | `workload_clusters` | explicit cluster ID, exact issuer, HTTPS JWKS URL, single expected audience, active/disabled status and configuration version |

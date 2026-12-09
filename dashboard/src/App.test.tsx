@@ -54,16 +54,16 @@ describe("dashboard authentication", () => {
 });
 
 describe("OSIRIS observability", () => {
-  it("loads live telemetry only from the system administrator view", async () => {
+  it("loads telemetry for the selected organization", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const path = String(input);
       if (path.endsWith("/auth/session")) {
         return { ok: true, status: 200, json: async () => ({ principal_id: "admin", name: "Rivergate Admin", email: "admin@example.invalid", expires_at: "2030-01-01T00:00:00Z", auth_method: "oidc", password_change_required: false, system_admin: true }) } as Response;
       }
-      if (path.endsWith("/api/v1/organizations")) return { ok: true, status: 200, json: async () => ({ items: [] }) } as Response;
+      if (path.endsWith("/api/v1/organizations")) return { ok: true, status: 200, json: async () => ({ items: [{ id: "acme", slug: "acme", display_name: "Acme", created_at: "2026-12-04T12:00:00Z" }] }) } as Response;
       if (path.endsWith("/health/ready")) return { ok: true, status: 200, json: async () => ({ status: "ready" }) } as Response;
-      if (path.endsWith("/api/v1/system/observability")) {
-        return { ok: true, status: 200, json: async () => ({ sampled_at: "2026-12-04T12:00:00Z", api: { service: "rivergate-api", started_at: "2026-12-04T11:00:00Z", uptime_seconds: 3600, requests_since_start: 12, server_errors_since_start: 1, average_request_seconds: 0.025, otlp_export_configured: false, otlp_logs_configured: false, otlp_metrics_configured: false, otlp_traces_configured: false, prometheus_scrape_configured: true }, components: [{ name: "api", status: "ready" }, { name: "worker", status: "ready" }, { name: "postgres", status: "ready" }, { name: "redis", status: "ready" }], pools: { postgres: { available: true, total: 4, acquired: 1, idle: 3, max: 12, acquire_wait_seconds: 0.02, empty_acquire_count: 0, cancelled_acquire_count: 0 }, redis: { available: true, total: 2, idle: 2, pending: 0, hits: 14, misses: 0, timeouts: 0, wait_seconds: 0 } }, rotation: { available: true, active_project_key_jobs: 0, active_hierarchy_key_jobs: 0, pending_secret_replacements: 0, pending_lease_revocations: 0, failed_leases_last_day: 0 }, worker_telemetry_available: true, worker_telemetry: { service: "rivergate-worker", uptime_seconds: 2000, jobs: [{ kind: "project_key_rotation", runs: 2, failures: 0, worked_batches: 1, average_duration_seconds: 0.01 }] }, active_alerts: [] }) } as Response;
+      if (path.endsWith("/api/v1/organizations/acme/osiris/overview")) {
+        return { ok: true, status: 200, json: async () => ({ sampled_at: "2026-12-04T12:00:00Z", api: { anubis: { requests_24_hours: 12, average_ms: 25, p95_ms: 40 } }, usage_trend: [], anubis: { secrets: { operations_24_hours: 8, failures_24_hours: 0 }, encryption: { operations_24_hours: 2, failures_24_hours: 0 }, dynamic_secrets: { operations_24_hours: 1, failures_24_hours: 0 } }, horus: {}, authorities: [], expired_certificates: 0, expiry_timeline: [], events: [], components: [{ name: "api", status: "ready" }, { name: "worker", status: "ready" }, { name: "postgres", status: "ready" }, { name: "redis", status: "ready" }], alerts: [] }) } as Response;
       }
       return { ok: false, status: 404, json: async () => ({ error: { code: "not_found", message: "not found" } }) } as Response;
     });
@@ -72,9 +72,9 @@ describe("OSIRIS observability", () => {
     render(<QueryClientProvider client={queryClient}><BrowserRouter><App /></BrowserRouter></QueryClientProvider>);
 
     fireEvent.click(await screen.findByRole("button", { name: /osiris.*observability/i }));
-    expect(await screen.findByRole("heading", { name: "Live service health" })).toBeInTheDocument();
-    expect(await screen.findByText("12")).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith("/api/v1/system/observability", expect.any(Object));
+    expect(await screen.findByRole("heading", { name: "Acme health and activity" })).toBeInTheDocument();
+    expect(await screen.findByText("12", { exact: true })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/organizations/acme/osiris/overview", expect.any(Object));
     vi.unstubAllGlobals();
   });
 });

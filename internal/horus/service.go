@@ -467,7 +467,7 @@ func (s *Service) Issue(ctx context.Context, org, project, caID string, input Is
 	return s.issue(ctx, org, project, caID, input, actor, provenance, "")
 }
 
-func (s *Service) issue(ctx context.Context, org, project, caID string, input IssueInput, actor Actor, provenance, supersedes string) (Certificate, error) {
+func (s *Service) issue(ctx context.Context, org, project, caID string, input IssueInput, actor Actor, provenance, supersedes string) (result Certificate, resultErr error) {
 	if !caIDPattern.MatchString(caID) || len(input.CSRPEM) > 96*1024 || input.Purpose == "" || len(input.Purpose) > 128 ||
 		(provenance != "internal" && provenance != "kubernetes" && provenance != "acme" && provenance != "external") {
 		return Certificate{}, ErrInvalid
@@ -477,6 +477,21 @@ func (s *Service) issue(ctx context.Context, org, project, caID string, input Is
 	} else if !allowed {
 		return Certificate{}, ErrForbidden
 	}
+	action := "horus.certificate.issue"
+	if supersedes != "" {
+		action = "horus.certificate.renew"
+	}
+	if provenance == "acme" {
+		action = "horus.acme.certificate.issue"
+		if supersedes != "" {
+			action = "horus.acme.certificate.renew"
+		}
+	}
+	defer func() {
+		if resultErr != nil && s.appendFailureEvent(org, actor, action, "certificate") != nil {
+			resultErr = ErrUnavailable
+		}
+	}()
 	ca, err := s.loadCA(ctx, org, project, caID)
 	if err != nil {
 		return Certificate{}, ErrNotFound
@@ -518,7 +533,7 @@ func (s *Service) issue(ctx context.Context, org, project, caID string, input Is
 	return cert, nil
 }
 
-func (s *Service) Renew(ctx context.Context, org, project, certificateID string, input IssueInput, actor Actor) (Certificate, error) {
+func (s *Service) Renew(ctx context.Context, org, project, certificateID string, input IssueInput, actor Actor) (result Certificate, resultErr error) {
 	old, err := s.loadCertificate(ctx, org, project, certificateID)
 	if err != nil {
 		return Certificate{}, ErrNotFound
@@ -533,6 +548,12 @@ func (s *Service) Renew(ctx context.Context, org, project, certificateID string,
 	if !allowed {
 		return Certificate{}, ErrForbidden
 	}
+	preflight := true
+	defer func() {
+		if preflight && resultErr != nil && s.appendFailureEvent(org, actor, "horus.certificate.renew", "certificate") != nil {
+			resultErr = ErrUnavailable
+		}
+	}()
 	if actor.PrincipalID != old.OwnerPrincipal {
 		manager, err := s.authorize(ctx, actor.PrincipalID, org, project, authorization.ManageCertificates)
 		if err != nil {
@@ -543,10 +564,11 @@ func (s *Service) Renew(ctx context.Context, org, project, certificateID string,
 		}
 	}
 	input.Purpose = old.Purpose
+	preflight = false
 	return s.issue(ctx, org, project, old.CAID, input, actor, "internal", old.ID)
 }
 
-func (s *Service) Revoke(ctx context.Context, org, project, certificateID string, reason int, actor Actor) error {
+func (s *Service) Revoke(ctx context.Context, org, project, certificateID string, reason int, actor Actor) (resultErr error) {
 	if reason < 0 || reason > 10 || reason == 7 {
 		return ErrInvalid
 	}
@@ -555,6 +577,11 @@ func (s *Service) Revoke(ctx context.Context, org, project, certificateID string
 	} else if !allowed {
 		return ErrForbidden
 	}
+	defer func() {
+		if resultErr != nil && s.appendFailureEvent(org, actor, "horus.certificate.revoke", "certificate") != nil {
+			resultErr = ErrUnavailable
+		}
+	}()
 	var acmeAccountID string
 	if err := s.pool.QueryRow(ctx, `SELECT COALESCE(acme_account_id,'') FROM horus_certificates WHERE certificate_id=$1 AND organization_id=$2 AND project_id=$3`, certificateID, org, project).Scan(&acmeAccountID); errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
@@ -953,6 +980,12 @@ func (s *Service) persistCertificate(ctx context.Context, ca caRecord, cert *x50
 	if supersedes != "" {
 		action = "horus.certificate.renew"
 	}
+	if provenance == "acme" {
+		action = "horus.acme.certificate.issue"
+		if supersedes != "" {
+			action = "horus.acme.certificate.renew"
+		}
+	}
 	if err := s.audit.AppendInTransaction(ctx, tx, audit.Event{Organization: ca.OrganizationID, ActorType: actor.IdentityType, ActorID: actor.PrincipalID,
 		Action: action, ResourceType: "certificate", ResourceID: id, Outcome: "success", RequestID: actor.RequestID}); err != nil {
 		return Certificate{}, ErrUnavailable
@@ -968,6 +1001,16 @@ func (s *Service) authorize(ctx context.Context, principal, org, project string,
 }
 func (s *Service) auditEvent(ctx context.Context, org string, a Actor, action, resourceType, resourceID string) error {
 	return s.audit.Append(ctx, audit.Event{Organization: org, ActorType: a.IdentityType, ActorID: a.PrincipalID, Action: action, ResourceType: resourceType, ResourceID: resourceID, Outcome: "success", RequestID: a.RequestID})
+}
+
+func (s *Service) appendFailureEvent(org string, actor Actor, action, resourceType string) error {
+	if org == "" || actor.PrincipalID == "" || actor.RequestID == "" {
+		return errors.New("failure audit context is incomplete")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return s.audit.Append(ctx, audit.Event{Organization: org, ActorType: actor.IdentityType, ActorID: actor.PrincipalID,
+		Action: action, ResourceType: resourceType, ResourceID: "operation", Outcome: "failure", RequestID: actor.RequestID})
 }
 
 func validateCAInput(input CAInput) error {

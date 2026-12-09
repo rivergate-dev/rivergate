@@ -33,6 +33,9 @@ import (
 	"github.com/rivergate-dev/rivergate/internal/platform/audit"
 	identity "github.com/rivergate-dev/rivergate/internal/platform/auth"
 	"github.com/rivergate-dev/rivergate/internal/platform/authorization"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"golang.org/x/crypto/ocsp"
 )
 
@@ -302,10 +305,25 @@ type IssuancePolicy struct {
 // SignCertificate validates a CSR and issuer-specific policy inside ANUBIS,
 // then returns a DER certificate. It does not expose the signing key.
 func (s *Service) SignCertificate(ctx context.Context, organizationID, projectID string,
-	ref KeyReference, issuerDER, csrDER []byte, policy IssuancePolicy, actor Actor) ([]byte, error) {
+	ref KeyReference, issuerDER, csrDER []byte, policy IssuancePolicy, actor Actor) (result []byte, resultErr error) {
 	if err := s.authorize(ctx, organizationID, projectID, actor, authorization.IssueCertificates); err != nil {
 		return nil, err
 	}
+	ctx, span := otel.Tracer("rivergate/anubis/signing").Start(ctx, "anubis.certificate_signing")
+	span.SetAttributes(attribute.String("organization.id", organizationID), attribute.String("anubis.operation", "certificate_signing"))
+	defer func() {
+		if resultErr != nil {
+			span.SetStatus(codes.Error, "certificate signing failed")
+			auditCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			if auditErr := s.audit.Append(auditCtx, audit.Event{Organization: organizationID, ActorType: actor.Type, ActorID: actor.ID,
+				Action: "anubis.certificate.sign", ResourceType: "certificate-signing-key", ResourceID: "operation",
+				Outcome: "failure", RequestID: actor.RequestID}); auditErr != nil {
+				resultErr = errors.New("certificate signing result could not be durably audited")
+			}
+		}
+		span.End()
+	}()
 	if len(csrDER) == 0 || len(csrDER) > 64*1024 || policy.MaxValidity <= 0 || policy.MaxValidity > 397*24*time.Hour ||
 		policy.Purpose == "" || len(policy.AllowedEKUs) == 0 {
 		return nil, errors.New("invalid certificate signing policy or CSR")

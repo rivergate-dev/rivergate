@@ -38,11 +38,11 @@ type Config struct {
 	RootKMSAWSRegion                string             `json:"root_kms_aws_region"`
 	RootKMSRetainedKeys             []RootKeyReference `json:"root_kms_retained_keys"`
 	AuditSigningKeyFile             string             `json:"audit_signing_key_file"`
-	OSIRISBackupDir                 string             `json:"osiris_backup_dir"`
-	OSIRISBackupKeyFile             string             `json:"osiris_backup_key_file"`
-	OSIRISBackupInterval            Duration           `json:"osiris_backup_interval"`
-	OSIRISBackupRetention           int                `json:"osiris_backup_retention"`
-	OSIRISRestoreDatabase           string             `json:"osiris_restore_database"`
+	PlatformBackupDir               string             `json:"platform_backup_dir"`
+	PlatformBackupKeyFile           string             `json:"platform_backup_key_file"`
+	PlatformBackupInterval          Duration           `json:"platform_backup_interval"`
+	PlatformBackupRetention         int                `json:"platform_backup_retention"`
+	PlatformRestoreDatabase         string             `json:"platform_restore_database"`
 	DynamicCredentialAllowedTargets []string           `json:"dynamic_credential_allowed_targets"`
 	AuditCheckpointInterval         Duration           `json:"audit_checkpoint_interval"`
 	ReadHeaderTimeout               Duration           `json:"read_header_timeout"`
@@ -133,8 +133,8 @@ func Load() (Config, error) {
 		LogFormat:               "json",
 		RootKeyProvider:         "local",
 		AuditCheckpointInterval: Duration(5 * time.Minute),
-		OSIRISBackupInterval:    Duration(24 * time.Hour),
-		OSIRISBackupRetention:   14,
+		PlatformBackupInterval:  Duration(24 * time.Hour),
+		PlatformBackupRetention: 14,
 		ReadHeaderTimeout:       Duration(5 * time.Second),
 		ReadTimeout:             Duration(15 * time.Second),
 		WriteTimeout:            Duration(30 * time.Second),
@@ -182,7 +182,29 @@ func loadFile(cfg *Config, path string) error {
 	if len(data) > maxConfigFileSize {
 		return errors.New("configuration file exceeds 1 MiB limit")
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
+	var values map[string]json.RawMessage
+	if err := json.Unmarshal(data, &values); err != nil {
+		return fmt.Errorf("decode configuration file: %w", err)
+	}
+	for legacy, current := range map[string]string{
+		"osiris_backup_dir":       "platform_backup_dir",
+		"osiris_backup_key_file":  "platform_backup_key_file",
+		"osiris_backup_interval":  "platform_backup_interval",
+		"osiris_backup_retention": "platform_backup_retention",
+		"osiris_restore_database": "platform_restore_database",
+	} {
+		if _, exists := values[current]; !exists {
+			if old, ok := values[legacy]; ok {
+				values[current] = old
+			}
+		}
+		delete(values, legacy)
+	}
+	normalized, err := json.Marshal(values)
+	if err != nil {
+		return fmt.Errorf("normalize configuration file: %w", err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(normalized))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(cfg); err != nil {
 		return fmt.Errorf("decode configuration file: %w", err)
@@ -199,6 +221,15 @@ func loadFile(cfg *Config, path string) error {
 func applyEnvironment(cfg *Config) error {
 	setString := func(key string, dst *string) {
 		if value, ok := os.LookupEnv(key); ok {
+			*dst = strings.TrimSpace(value)
+		}
+	}
+	setRenamedString := func(current, legacy string, dst *string) {
+		if value, ok := os.LookupEnv(current); ok {
+			*dst = strings.TrimSpace(value)
+			return
+		}
+		if value, ok := os.LookupEnv(legacy); ok {
 			*dst = strings.TrimSpace(value)
 		}
 	}
@@ -231,9 +262,9 @@ func applyEnvironment(cfg *Config) error {
 		cfg.RootKMSKeyVersion = uint32(version)
 	}
 	setString("AUDIT_SIGNING_KEY_FILE", &cfg.AuditSigningKeyFile)
-	setString("OSIRIS_BACKUP_DIR", &cfg.OSIRISBackupDir)
-	setString("OSIRIS_BACKUP_KEY_FILE", &cfg.OSIRISBackupKeyFile)
-	setString("OSIRIS_RESTORE_DATABASE", &cfg.OSIRISRestoreDatabase)
+	setRenamedString("PLATFORM_BACKUP_DIR", "OSIRIS_BACKUP_DIR", &cfg.PlatformBackupDir)
+	setRenamedString("PLATFORM_BACKUP_KEY_FILE", "OSIRIS_BACKUP_KEY_FILE", &cfg.PlatformBackupKeyFile)
+	setRenamedString("PLATFORM_RESTORE_DATABASE", "OSIRIS_RESTORE_DATABASE", &cfg.PlatformRestoreDatabase)
 	if value, ok := os.LookupEnv("DYNAMIC_CREDENTIAL_ALLOWED_TARGETS"); ok {
 		cfg.DynamicCredentialAllowedTargets = splitAllowedTargets(value)
 	}
@@ -251,9 +282,13 @@ func applyEnvironment(cfg *Config) error {
 		"HTTP_IDLE_TIMEOUT":         &cfg.IdleTimeout,
 		"SHUTDOWN_TIMEOUT":          &cfg.ShutdownTimeout,
 		"AUDIT_CHECKPOINT_INTERVAL": &cfg.AuditCheckpointInterval,
-		"OSIRIS_BACKUP_INTERVAL":    &cfg.OSIRISBackupInterval,
+		"PLATFORM_BACKUP_INTERVAL":  &cfg.PlatformBackupInterval,
 	} {
-		if value, ok := os.LookupEnv(key); ok {
+		value, ok := os.LookupEnv(key)
+		if !ok && key == "PLATFORM_BACKUP_INTERVAL" {
+			value, ok = os.LookupEnv("OSIRIS_BACKUP_INTERVAL")
+		}
+		if ok {
 			parsed, err := time.ParseDuration(strings.TrimSpace(value))
 			if err != nil {
 				return fmt.Errorf("%s must be a duration such as 15s", key)
@@ -261,12 +296,16 @@ func applyEnvironment(cfg *Config) error {
 			*dst = Duration(parsed)
 		}
 	}
-	if value, ok := os.LookupEnv("OSIRIS_BACKUP_RETENTION"); ok {
+	value, ok := os.LookupEnv("PLATFORM_BACKUP_RETENTION")
+	if !ok {
+		value, ok = os.LookupEnv("OSIRIS_BACKUP_RETENTION")
+	}
+	if ok {
 		retention, err := strconv.Atoi(strings.TrimSpace(value))
 		if err != nil {
-			return errors.New("OSIRIS_BACKUP_RETENTION must be an integer")
+			return errors.New("PLATFORM_BACKUP_RETENTION must be an integer")
 		}
-		cfg.OSIRISBackupRetention = retention
+		cfg.PlatformBackupRetention = retention
 	}
 
 	if value, ok := os.LookupEnv("DATABASE_PORT"); ok {
@@ -478,17 +517,17 @@ func validate(cfg Config) error {
 			return fmt.Errorf("%s must be positive", name)
 		}
 	}
-	if cfg.OSIRISBackupDir != "" || cfg.OSIRISBackupKeyFile != "" {
-		if cfg.OSIRISBackupDir == "" || cfg.OSIRISBackupKeyFile == "" || !filepath.IsAbs(cfg.OSIRISBackupDir) || !filepath.IsAbs(cfg.OSIRISBackupKeyFile) {
-			return errors.New("OSIRIS_BACKUP_DIR and OSIRIS_BACKUP_KEY_FILE must both be configured as absolute paths")
+	if cfg.PlatformBackupDir != "" || cfg.PlatformBackupKeyFile != "" {
+		if cfg.PlatformBackupDir == "" || cfg.PlatformBackupKeyFile == "" || !filepath.IsAbs(cfg.PlatformBackupDir) || !filepath.IsAbs(cfg.PlatformBackupKeyFile) {
+			return errors.New("PLATFORM_BACKUP_DIR and PLATFORM_BACKUP_KEY_FILE must both be configured as absolute paths")
 		}
-		if cfg.OSIRISBackupInterval.Std() <= 0 || cfg.OSIRISBackupRetention < 1 || cfg.OSIRISBackupRetention > 3650 {
-			return errors.New("OSIRIS backup interval must be positive and retention must be between 1 and 3650 backups")
+		if cfg.PlatformBackupInterval.Std() <= 0 || cfg.PlatformBackupRetention < 1 || cfg.PlatformBackupRetention > 3650 {
+			return errors.New("platform backup interval must be positive and retention must be between 1 and 3650 backups")
 		}
 	}
-	if cfg.OSIRISRestoreDatabase != "" {
-		if cfg.OSIRISBackupDir == "" || !strings.HasPrefix(cfg.OSIRISRestoreDatabase, "rivergate_restore_") || cfg.OSIRISRestoreDatabase == cfg.Database.Name || !validDatabaseName(cfg.OSIRISRestoreDatabase) {
-			return errors.New("OSIRIS_RESTORE_DATABASE must be a separate database named rivergate_restore_*")
+	if cfg.PlatformRestoreDatabase != "" {
+		if cfg.PlatformBackupDir == "" || !strings.HasPrefix(cfg.PlatformRestoreDatabase, "rivergate_restore_") || cfg.PlatformRestoreDatabase == cfg.Database.Name || !validDatabaseName(cfg.PlatformRestoreDatabase) {
+			return errors.New("PLATFORM_RESTORE_DATABASE must be a separate database named rivergate_restore_*")
 		}
 	}
 	if cfg.LogFormat != "json" && cfg.LogFormat != "text" {

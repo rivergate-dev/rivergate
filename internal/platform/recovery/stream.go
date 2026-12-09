@@ -17,7 +17,7 @@ const (
 	maxChunks = uint64(^uint32(0))
 )
 
-var backupMagic = []byte("RIVERGATE-OSIRIS-BACKUP\x00\x01")
+var backupMagic = []byte("RIVERGATE-PLATFORM-BACKUP\x00\x01")
 
 func encryptStream(source io.Reader, destination io.Writer, key []byte, context string) (int64, error) {
 	block, err := aes.NewCipher(key)

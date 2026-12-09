@@ -1,14 +1,14 @@
 # Disaster recovery architecture
 
-This is the OSIRIS backup and recovery contract for Rivergate's own platform state.
+This is the platform backup and recovery contract for Rivergate's own state. It is separate from OSIRIS organization observability.
 
 **Status:** The first local-filesystem backup, authenticated manifest, job catalog, integrity verification and isolated restore-exercise workflow are implemented. The dashboard is system-admin-only. Cloud/object-store orchestration, automated external replication, key-material custody automation, notification delivery, and production traffic cutover remain deployment responsibilities. Customer-specific RPO/RTO targets must be defined before production.
 
-The operational configuration and restore procedures are in [OSIRIS recovery operations](../operations/osiris-recovery.md).
+The operational configuration and restore procedures are in [platform recovery operations](../operations/platform-recovery.md).
 
 ## Recoverable state
 
-PostgreSQL contains tenant and identity metadata, encrypted secret-version envelopes, wrapped organization/project keys, key references, policies, audit records and checkpoints. The recovery catalog and jobs live in the `osiris_*` tables. Redis contains short-lived OIDC flow state; it is not a backup source for durable data. Local root-key versions and audit checkpoint signing-key versions are held outside PostgreSQL and Redis. A database backup without the required local root/provider keys and signing trust material is incomplete.
+PostgreSQL contains tenant and identity metadata, encrypted secret-version envelopes, wrapped organization/project keys, key references, policies, audit records and checkpoints. The recovery catalog and jobs live in the `platform_*` recovery tables. Redis contains short-lived OIDC flow state; it is not a backup source for durable data. Local root-key versions and audit checkpoint signing-key versions are held outside PostgreSQL and Redis. A database backup without the required local root/provider keys and signing trust material is incomplete.
 
 The current worker uses `pg_dump` custom format, encrypts its output as independently authenticated AES-256-GCM chunks, and writes an HMAC-authenticated manifest. A separate encrypted configuration snapshot excludes database and Redis passwords and includes only their file paths. The backup key is a dedicated 32-byte secret file, independent from ANUBIS root keys. The catalog records key IDs and versions, schema version, checkpoint signer IDs, and protected data counts without tenant identifiers. Files are written to a permission-checked local directory and retention is applied after a successful backup. Replication to an independent storage failure domain remains required for disaster recovery.
 

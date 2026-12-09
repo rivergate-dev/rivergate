@@ -75,7 +75,7 @@ func (s *acmeKeySigner) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts)
 	return s.service.signer.SignACMEAccountRequest(s.ctx, s.org, s.project, s.ref, digest, opts, signerActor(s.actor))
 }
 
-func (s *Service) CreateACMEAccount(ctx context.Context, org, project string, input ACMEAccountInput, actor Actor) (ACMEAccount, error) {
+func (s *Service) CreateACMEAccount(ctx context.Context, org, project string, input ACMEAccountInput, actor Actor) (result ACMEAccount, resultErr error) {
 	if !validACMEDirectory(input.DirectoryURL) || !input.AgreeToTerms {
 		return ACMEAccount{}, ErrInvalid
 	}
@@ -88,6 +88,11 @@ func (s *Service) CreateACMEAccount(ctx context.Context, org, project string, in
 	} else if !allowed {
 		return ACMEAccount{}, ErrForbidden
 	}
+	defer func() {
+		if resultErr != nil && s.appendFailureEvent(org, actor, "horus.acme.account.create", "acme-account") != nil {
+			resultErr = ErrUnavailable
+		}
+	}()
 	ref, public, err := s.signer.CreateACMEAccountKey(ctx, org, project, signerActor(actor))
 	if err != nil {
 		return ACMEAccount{}, ErrUnavailable
@@ -134,7 +139,7 @@ func (s *Service) CreateACMEAccount(ctx context.Context, org, project string, in
 	return ACMEAccount{ID: id, DirectoryURL: input.DirectoryURL, AccountURL: account.URI, Contact: account.Contact, Status: "active", CreatedAt: created}, nil
 }
 
-func (s *Service) ConfigureCloudflareDNS(ctx context.Context, org, project string, input CloudflareProviderInput, actor Actor) (DNSProvider, error) {
+func (s *Service) ConfigureCloudflareDNS(ctx context.Context, org, project string, input CloudflareProviderInput, actor Actor) (result DNSProvider, resultErr error) {
 	if !namePattern.MatchString(input.Name) || input.EnvironmentID == "" || input.SecretID == "" || input.ZoneID == "" || len(input.ZoneID) > 128 || !validDNSSuffix(input.ZoneName) {
 		return DNSProvider{}, ErrInvalid
 	}
@@ -143,6 +148,11 @@ func (s *Service) ConfigureCloudflareDNS(ctx context.Context, org, project strin
 	} else if !allowed {
 		return DNSProvider{}, ErrForbidden
 	}
+	defer func() {
+		if resultErr != nil && s.appendFailureEvent(org, actor, "horus.dns_provider.create", "dns-provider") != nil {
+			resultErr = ErrUnavailable
+		}
+	}()
 	secret, err := s.secretReader.GetSecretMetadata(ctx, actor.PrincipalID, org, project, input.EnvironmentID, input.SecretID, actor.RequestID)
 	if err != nil || secret.Type != "api_key" && secret.Type != "password" {
 		return DNSProvider{}, ErrInvalid
@@ -221,7 +231,7 @@ func (s *Service) IssueACMECertificate(ctx context.Context, org, project, accoun
 	return s.issueACMECertificate(ctx, org, project, accountID, providerID, input, actor, "")
 }
 
-func (s *Service) RenewACMECertificate(ctx context.Context, org, project, accountID, providerID, certificateID string, input IssueInput, actor Actor) (Certificate, error) {
+func (s *Service) RenewACMECertificate(ctx context.Context, org, project, accountID, providerID, certificateID string, input IssueInput, actor Actor) (result Certificate, resultErr error) {
 	old, err := s.loadCertificate(ctx, org, project, certificateID)
 	if err != nil {
 		return Certificate{}, ErrNotFound
@@ -234,6 +244,12 @@ func (s *Service) RenewACMECertificate(ctx context.Context, org, project, accoun
 	} else if !allowed {
 		return Certificate{}, ErrForbidden
 	}
+	preflight := true
+	defer func() {
+		if preflight && resultErr != nil && s.appendFailureEvent(org, actor, "horus.acme.certificate.renew", "certificate") != nil {
+			resultErr = ErrUnavailable
+		}
+	}()
 	if actor.PrincipalID != old.OwnerPrincipal {
 		manager, err := s.authorize(ctx, actor.PrincipalID, org, project, authorization.ManageCertificates)
 		if err != nil {
@@ -248,10 +264,11 @@ func (s *Service) RenewACMECertificate(ctx context.Context, org, project, accoun
 		return Certificate{}, ErrConflict
 	}
 	input.Purpose = "server_auth"
+	preflight = false
 	return s.issueACMECertificate(ctx, org, project, accountID, providerID, input, actor, certificateID)
 }
 
-func (s *Service) issueACMECertificate(ctx context.Context, org, project, accountID, providerID string, input IssueInput, actor Actor, supersedes string) (Certificate, error) {
+func (s *Service) issueACMECertificate(ctx context.Context, org, project, accountID, providerID string, input IssueInput, actor Actor, supersedes string) (result Certificate, resultErr error) {
 	if !caIDPattern.MatchString(accountID) || !caIDPattern.MatchString(providerID) || len(input.CSRPEM) > 96*1024 {
 		return Certificate{}, ErrInvalid
 	}
@@ -263,6 +280,15 @@ func (s *Service) issueACMECertificate(ctx context.Context, org, project, accoun
 	} else if !allowed {
 		return Certificate{}, ErrForbidden
 	}
+	action := "horus.acme.certificate.issue"
+	if supersedes != "" {
+		action = "horus.acme.certificate.renew"
+	}
+	defer func() {
+		if resultErr != nil && s.appendFailureEvent(org, actor, action, "certificate") != nil {
+			resultErr = ErrUnavailable
+		}
+	}()
 	var accountURL, directory, keyID string
 	var keyVersion uint32
 	if err := s.pool.QueryRow(ctx, `SELECT account_url,directory_url,key_id,key_version FROM horus_acme_accounts WHERE account_id=$1 AND organization_id=$2 AND project_id=$3 AND status='active'`, accountID, org, project).Scan(&accountURL, &directory, &keyID, &keyVersion); err != nil {
@@ -317,7 +343,9 @@ func (s *Service) issueACMECertificate(ctx context.Context, org, project, accoun
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		for _, record := range records {
-			_ = cloudflareDeleteTXT(cleanupCtx, token, zoneID, record.id)
+			if err := cloudflareDeleteTXT(cleanupCtx, token, zoneID, record.id); err != nil {
+				_ = s.appendFailureEvent(org, actor, "horus.dns_provider.challenge_cleanup", "dns-provider")
+			}
 		}
 	}()
 	for _, authzURL := range order.AuthzURLs {
@@ -348,10 +376,12 @@ func (s *Service) issueACMECertificate(ctx context.Context, org, project, accoun
 		recordName := "_acme-challenge." + strings.TrimSuffix(authz.Identifier.Value, ".")
 		recordID, err := cloudflareCreateTXT(ctx, token, zoneID, recordName, value)
 		if err != nil {
+			_ = s.appendFailureEvent(org, actor, "horus.dns_provider.challenge", "dns-provider")
 			return Certificate{}, ErrUnavailable
 		}
 		records = append(records, dnsRecord{name: recordName, id: recordID})
 		if err := waitForTXT(ctx, recordName, value, 2*time.Minute); err != nil {
+			_ = s.appendFailureEvent(org, actor, "horus.dns_provider.propagation", "dns-provider")
 			return Certificate{}, ErrUnavailable
 		}
 		if _, err := client.Accept(ctx, challenge); err != nil {

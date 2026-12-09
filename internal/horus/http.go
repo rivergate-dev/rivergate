@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/rivergate-dev/rivergate/internal/osiris/observability"
 	identity "github.com/rivergate-dev/rivergate/internal/platform/auth"
 	"github.com/rivergate-dev/rivergate/internal/platform/httpx"
 )
@@ -106,6 +107,7 @@ func (h *Handler) authenticate(write bool) func(http.Handler) http.Handler {
 				}
 			}
 			next.ServeHTTP(w, r.WithContext(ctx))
+			observability.MarkOrganization(w, chi.URLParam(r, "organization"))
 		})
 	}
 }

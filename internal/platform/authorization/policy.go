@@ -18,6 +18,7 @@ const (
 	ReadCertificates   Action = "certificate.read"
 	ManageOrg          Action = "organization.manage"
 	ManageIdentity     Action = "identity.manage"
+	ReadObservability  Action = "observability.read"
 )
 
 const (
@@ -52,11 +53,11 @@ func Allows(role Role, action Action) bool {
 	case Owner:
 		return action == ReadMetadata || action == ReadValue || action == WriteSecret ||
 			action == ManagePolicy || action == ReadAudit || action == ManageKeys || action == UseKeys || action == ManageOrg ||
-			action == ManageCertificates || action == IssueCertificates || action == ReadCertificates
+			action == ManageCertificates || action == IssueCertificates || action == ReadCertificates || action == ReadObservability
 	case Admin:
 		return action == ReadMetadata || action == ReadValue || action == WriteSecret ||
 			action == ManagePolicy || action == ReadAudit || action == ManageOrg ||
-			action == ManageCertificates || action == IssueCertificates || action == ReadCertificates
+			action == ManageCertificates || action == IssueCertificates || action == ReadCertificates || action == ReadObservability
 	case Developer:
 		return action == ReadMetadata || action == WriteSecret
 	case KeyUser:
@@ -70,9 +71,9 @@ func Allows(role Role, action Action) bool {
 	case SecretReader:
 		return action == ReadMetadata || action == ReadValue
 	case Auditor:
-		return action == ReadMetadata || action == ReadAudit
+		return action == ReadMetadata || action == ReadAudit || action == ReadObservability
 	case Operator:
-		return action == ReadMetadata
+		return action == ReadMetadata || action == ReadObservability
 	case SystemAdmin:
 		return action == ManageIdentity
 	default:

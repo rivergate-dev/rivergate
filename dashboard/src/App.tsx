@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, BadgeCheck, FolderKey, History, KeyRound, LayoutDashboard, ShieldCheck, Users, Building2, Boxes } from "lucide-react";
+import { Activity, BadgeCheck, FolderKey, History, KeyRound, LayoutDashboard, ShieldCheck, Users, Building2, Boxes, ServerCog } from "lucide-react";
 import { AccessPage } from "./pages/AccessPage";
 import { LoginPage, PasswordChangePage } from "./pages/AuthPages";
 import { PlatformAdminPage } from "./pages/PlatformAdminPage";
 import { OsirisPage } from "./pages/OsirisPage";
+import { PlatformOperationsPage } from "./pages/PlatformOperationsPage";
 import { SecurityPage } from "./pages/SecurityPage";
 import { HorusPage } from "./pages/HorusPage";
 import { AnubisPage } from "./pages/AnubisPage";
@@ -12,7 +13,7 @@ import { AppShell, type NavItem, type Readiness } from "./components/AppShell";
 import { Alert, Button, Card, CardHeader, EmptyState, PageHeader, Stat, StatusPill } from "./components/ui";
 import { APIError, formValues, getSession, orgPath, request, type AuditEntry, type KeyMetadata, type Organization, type Project, type Session } from "./lib/api";
 
-type View = "overview" | "anubis" | "access" | "security" | "horus" | "platform" | "osiris";
+type View = "overview" | "anubis" | "access" | "security" | "horus" | "osiris" | "platform" | "platform-operations";
 
 function FullPageMessage({ title, detail, onRetry }: { title: string; detail: string; onRetry?: () => void }) {
   return <main className="grid min-h-screen place-items-center bg-bg px-5 text-text"><Card className="max-w-lg p-7"><h1 className="text-lg font-semibold">{title}</h1><p className="mt-2 text-sm leading-6 text-muted">{detail}</p>{onRetry && <Button className="mt-5" onClick={onRetry}>Retry</Button>}</Card></main>;
@@ -73,13 +74,14 @@ function Dashboard({ session, onSignedOut }: { session: Session; onSignedOut: ()
     { id: "access", label: "Access control", group: "Product", icon: Users },
     { id: "security", label: "Keys and audit", group: "Product", icon: ShieldCheck },
     { id: "horus", label: "HORUS · PKI & Certificate Management", group: "Product", icon: BadgeCheck },
+    { id: "osiris", label: "OSIRIS · Observability", group: "Product", icon: Activity },
     ...(session.system_admin ? [
       { id: "platform" as const, label: "Platform administration", group: "Administration", icon: Building2 },
-      { id: "osiris" as const, label: "OSIRIS · Observability, Backup & Disaster Recovery", group: "Administration", icon: Activity },
+      { id: "platform-operations" as const, label: "Platform health and recovery", group: "Administration", icon: ServerCog },
     ] : []),
   ];
   const readiness: Readiness = health.isSuccess ? "ready" : health.isPending ? "checking" : "unavailable";
-  const orgScoped = view === "overview" || view === "anubis" || view === "access" || view === "security" || view === "horus";
+  const orgScoped = view === "overview" || view === "anubis" || view === "access" || view === "security" || view === "horus" || view === "osiris";
 
   const picker = orgScoped ? (
     <label className="text-xs text-muted">
@@ -101,8 +103,9 @@ function Dashboard({ session, onSignedOut }: { session: Session; onSignedOut: ()
         {view === "access" && <AccessPage key={organization?.id ?? "none"} organization={organization} />}
         {view === "security" && <SecurityPage key={organization?.id ?? "none"} organization={organization} />}
         {view === "horus" && <HorusPage key={organization?.id ?? "none"} organization={organization} />}
+        {view === "osiris" && <OsirisPage key={organization?.id ?? "none"} organization={organization} />}
         {view === "platform" && (session.system_admin ? <PlatformAdminPage /> : <EmptyState title="Platform administrator access required" detail="This area is available only to explicitly granted system administrators." />)}
-        {view === "osiris" && (session.system_admin ? <OsirisPage /> : <EmptyState title="Platform administrator access required" detail="Operational telemetry is available only to explicitly granted system administrators." />)}
+        {view === "platform-operations" && (session.system_admin ? <PlatformOperationsPage /> : <EmptyState title="Platform administrator access required" detail="Deployment health and recovery are available only to explicitly granted system administrators." />)}
       </div>
     </AppShell>
   );

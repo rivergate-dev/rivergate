@@ -10,7 +10,7 @@ COPY api ./api
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/rivergate-api ./cmd/api \
  && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/rivergate-worker ./cmd/worker \
  && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/rivergate-migrate ./cmd/migrate \
- && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/rivergate-osiris-restore ./cmd/osiris-restore
+ && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/rivergate-platform-restore ./cmd/platform-restore
 
 FROM alpine:3.24
 RUN apk add --no-cache ca-certificates wget postgresql18-client \

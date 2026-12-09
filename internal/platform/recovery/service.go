@@ -129,19 +129,19 @@ type Service struct {
 
 func NewService(pool *pgxpool.Pool, auditStore *audit.PostgresStore, cfg config.Config, root keyprovider.Provider) (*Service, error) {
 	if pool == nil || auditStore == nil {
-		return nil, errors.New("OSIRIS recovery requires PostgreSQL and durable audit")
+		return nil, errors.New("platform recovery requires PostgreSQL and durable audit")
 	}
 	s := &Service{pool: pool, audit: auditStore, cfg: cfg, root: root, pgDump: "pg_dump", pgRestore: "pg_restore"}
-	if cfg.OSIRISBackupDir == "" {
+	if cfg.PlatformBackupDir == "" {
 		return s, nil
 	}
 	if root == nil {
-		return nil, errors.New("OSIRIS recovery requires the configured root key provider")
+		return nil, errors.New("platform recovery requires the configured root key provider")
 	}
-	if err := secureBackupDirectory(cfg.OSIRISBackupDir); err != nil {
+	if err := secureBackupDirectory(cfg.PlatformBackupDir); err != nil {
 		return nil, err
 	}
-	key, err := readEncryptionKey(cfg.OSIRISBackupKeyFile)
+	key, err := readEncryptionKey(cfg.PlatformBackupKeyFile)
 	if err != nil {
 		return nil, err
 	}
@@ -167,12 +167,12 @@ func (s *Service) SetJobObserver(observer func(string, time.Duration, bool, erro
 	s.jobObserver = observer
 }
 
-func (s *Service) Enabled() bool { return len(s.key) == 32 && s.cfg.OSIRISBackupDir != "" }
+func (s *Service) Enabled() bool { return len(s.key) == 32 && s.cfg.PlatformBackupDir != "" }
 
 func (s *Service) Status(ctx context.Context) (Status, error) {
-	status := Status{SampledAt: time.Now().UTC(), Enabled: s.Enabled(), RestoreEnabled: s.Enabled() && s.cfg.OSIRISRestoreDatabase != "",
-		ToolReady: s.pgDump != "" && s.pgRestore != "", BackupInterval: s.cfg.OSIRISBackupInterval.Std().String(), BackupIntervalSeconds: s.cfg.OSIRISBackupInterval.Std().Seconds(),
-		RetentionCount: s.cfg.OSIRISBackupRetention, Encryption: "AES-256-GCM chunked envelope with authenticated manifest",
+	status := Status{SampledAt: time.Now().UTC(), Enabled: s.Enabled(), RestoreEnabled: s.Enabled() && s.cfg.PlatformRestoreDatabase != "",
+		ToolReady: s.pgDump != "" && s.pgRestore != "", BackupInterval: s.cfg.PlatformBackupInterval.Std().String(), BackupIntervalSeconds: s.cfg.PlatformBackupInterval.Std().Seconds(),
+		RetentionCount: s.cfg.PlatformBackupRetention, Encryption: "AES-256-GCM chunked envelope with authenticated manifest",
 		RecoveryNotice: "Database backups do not contain root or audit signing key bytes. Preserve every referenced key version in its independent recovery custody path."}
 	if status.Enabled {
 		status.EncryptionKeyID = s.keyID
@@ -185,17 +185,17 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	status.RequiredRootKeys = refs
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM osiris_backup_jobs WHERE status IN ('queued','running')`).Scan(&status.PendingJobs); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM platform_recovery_jobs WHERE status IN ('queued','running')`).Scan(&status.PendingJobs); err != nil {
 		return Status{}, err
 	}
 	var latest, verified *time.Time
-	if err := s.pool.QueryRow(ctx, `SELECT max(created_at),max(verified_at) FROM osiris_backups WHERE status='ready'`).Scan(&latest, &verified); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT max(created_at),max(verified_at) FROM platform_backups WHERE status='ready'`).Scan(&latest, &verified); err != nil {
 		return Status{}, err
 	}
 	status.LatestBackupAt, status.LatestVerifiedAt = latest, verified
 	var exercise RestoreExercise
 	err = s.pool.QueryRow(ctx, `SELECT exercise_id,backup_id,target_database,status,report,started_at,completed_at
-		FROM osiris_restore_exercises ORDER BY started_at DESC LIMIT 1`).Scan(&exercise.ID, &exercise.BackupID, &exercise.TargetDatabase, &exercise.Status, &exercise.Report, &exercise.StartedAt, &exercise.CompletedAt)
+		FROM platform_restore_exercises ORDER BY started_at DESC LIMIT 1`).Scan(&exercise.ID, &exercise.BackupID, &exercise.TargetDatabase, &exercise.Status, &exercise.Report, &exercise.StartedAt, &exercise.CompletedAt)
 	if err == nil {
 		status.LastRestoreExercise = &exercise
 	} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -209,7 +209,7 @@ func (s *Service) ListBackups(ctx context.Context, limit int) ([]Backup, error) 
 		limit = 30
 	}
 	rows, err := s.pool.Query(ctx, `SELECT backup_id,status,manifest,encrypted_bytes,created_at,verified_at
-		FROM osiris_backups ORDER BY created_at DESC LIMIT $1`, limit)
+		FROM platform_backups ORDER BY created_at DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +234,7 @@ func (s *Service) ListJobs(ctx context.Context, limit int) ([]Job, error) {
 		limit = 30
 	}
 	rows, err := s.pool.Query(ctx, `SELECT job_id,job_type,COALESCE(backup_id,''),requested_by,status,COALESCE(error_code,''),result,created_at,started_at,completed_at
-		FROM osiris_backup_jobs ORDER BY created_at DESC LIMIT $1`, limit)
+		FROM platform_recovery_jobs ORDER BY created_at DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -257,7 +257,7 @@ func (s *Service) loadBackup(ctx context.Context, id string) (Backup, error) {
 	var backup Backup
 	var manifest []byte
 	err := s.pool.QueryRow(ctx, `SELECT backup_id,status,manifest,encrypted_bytes,created_at,verified_at
-		FROM osiris_backups WHERE backup_id=$1`, id).Scan(&backup.ID, &backup.Status, &manifest, &backup.EncryptedBytes, &backup.CreatedAt, &backup.VerifiedAt)
+		FROM platform_backups WHERE backup_id=$1`, id).Scan(&backup.ID, &backup.Status, &manifest, &backup.EncryptedBytes, &backup.CreatedAt, &backup.VerifiedAt)
 	if err != nil {
 		return Backup{}, errors.New("backup was not found")
 	}
@@ -272,10 +272,10 @@ func (s *Service) loadBackup(ctx context.Context, id string) (Backup, error) {
 
 func (s *Service) Enqueue(ctx context.Context, kind, backupID, actor, requestID string) (Job, error) {
 	if !s.Enabled() {
-		return Job{}, errors.New("OSIRIS encrypted backups are not configured")
+		return Job{}, errors.New("platform encrypted backups are not configured")
 	}
 	if (kind != "backup" && kind != "verify" && kind != "restore_test") || actor == "" || requestID == "" {
-		return Job{}, errors.New("invalid OSIRIS recovery job")
+		return Job{}, errors.New("invalid platform recovery job")
 	}
 	if s.pgDump == "" || s.pgRestore == "" {
 		return Job{}, errors.New("PostgreSQL client tools are unavailable")
@@ -283,8 +283,8 @@ func (s *Service) Enqueue(ctx context.Context, kind, backupID, actor, requestID 
 	if (kind == "verify" || kind == "restore_test") && backupID == "" {
 		return Job{}, errors.New("backup identifier is required")
 	}
-	if kind == "restore_test" && s.cfg.OSIRISRestoreDatabase == "" {
-		return Job{}, errors.New("an isolated OSIRIS restore database is not configured")
+	if kind == "restore_test" && s.cfg.PlatformRestoreDatabase == "" {
+		return Job{}, errors.New("an isolated platform restore database is not configured")
 	}
 	if backupID != "" && !safeBackupID(backupID) {
 		return Job{}, errors.New("backup identifier is invalid")
@@ -307,7 +307,7 @@ func (s *Service) Enqueue(ctx context.Context, kind, backupID, actor, requestID 
 			return Job{}, err
 		}
 		var active bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM osiris_backup_jobs WHERE job_type=$1 AND status IN ('queued','running'))`, kind).Scan(&active); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM platform_recovery_jobs WHERE job_type=$1 AND status IN ('queued','running'))`, kind).Scan(&active); err != nil {
 			return Job{}, err
 		}
 		if active {
@@ -319,17 +319,17 @@ func (s *Service) Enqueue(ctx context.Context, kind, backupID, actor, requestID 
 	}
 	if backupID != "" {
 		var exists bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM osiris_backups WHERE backup_id=$1 AND status='ready')`, backupID).Scan(&exists); err != nil || !exists {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM platform_backups WHERE backup_id=$1 AND status='ready')`, backupID).Scan(&exists); err != nil || !exists {
 			return Job{}, errors.New("ready backup was not found")
 		}
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO osiris_backup_jobs(job_id,job_type,backup_id,requested_by,status)
+	if _, err := tx.Exec(ctx, `INSERT INTO platform_recovery_jobs(job_id,job_type,backup_id,requested_by,status)
 		VALUES($1,$2,NULLIF($3,''),$4,'queued')`, jobID, kind, backupID, actor); err != nil {
 		return Job{}, err
 	}
 	if err := s.audit.AppendInTransaction(ctx, tx, audit.Event{Organization: systemAuditOrganization, ActorType: "system_admin", ActorID: actor,
-		Action: "osiris." + strings.ReplaceAll(kind, "_", ".") + ".request", ResourceType: "osiris-backup-job", ResourceID: jobID, Outcome: "success", RequestID: requestID}); err != nil {
-		return Job{}, errors.New("durable OSIRIS audit is unavailable")
+		Action: "platform.recovery." + strings.ReplaceAll(kind, "_", ".") + ".request", ResourceType: "platform-recovery-job", ResourceID: jobID, Outcome: "success", RequestID: requestID}); err != nil {
+		return Job{}, errors.New("durable platform audit is unavailable")
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Job{}, err
@@ -438,11 +438,11 @@ type safeConfig struct {
 	WriteTimeout                                                                                  string
 	IdleTimeout                                                                                   string
 	ShutdownTimeout                                                                               string
-	OSIRISBackupInterval                                                                          string
-	OSIRISBackupRetention                                                                         int
-	OSIRISBackupDir                                                                               string
-	OSIRISBackupKeyFile                                                                           string
-	OSIRISRestoreDatabase                                                                         string
+	PlatformBackupInterval                                                                        string
+	PlatformBackupRetention                                                                       int
+	PlatformBackupDir                                                                             string
+	PlatformBackupKeyFile                                                                         string
+	PlatformRestoreDatabase                                                                       string
 }
 
 func (s *Service) safeConfiguration() ([]byte, error) {
@@ -458,23 +458,23 @@ func (s *Service) safeConfiguration() ([]byte, error) {
 		AuditSigningKeyFile: c.AuditSigningKeyFile, DynamicCredentialAllowedTargets: c.DynamicCredentialAllowedTargets,
 		AuditCheckpointInterval: c.AuditCheckpointInterval.Std().String(), ReadHeaderTimeout: c.ReadHeaderTimeout.Std().String(),
 		ReadTimeout: c.ReadTimeout.Std().String(), WriteTimeout: c.WriteTimeout.Std().String(), IdleTimeout: c.IdleTimeout.Std().String(),
-		ShutdownTimeout:      c.ShutdownTimeout.Std().String(),
-		OSIRISBackupInterval: c.OSIRISBackupInterval.Std().String(), OSIRISBackupRetention: c.OSIRISBackupRetention,
-		OSIRISBackupDir: c.OSIRISBackupDir, OSIRISBackupKeyFile: c.OSIRISBackupKeyFile,
-		OSIRISRestoreDatabase: c.OSIRISRestoreDatabase})
+		ShutdownTimeout:        c.ShutdownTimeout.Std().String(),
+		PlatformBackupInterval: c.PlatformBackupInterval.Std().String(), PlatformBackupRetention: c.PlatformBackupRetention,
+		PlatformBackupDir: c.PlatformBackupDir, PlatformBackupKeyFile: c.PlatformBackupKeyFile,
+		PlatformRestoreDatabase: c.PlatformRestoreDatabase})
 }
 
 func secureBackupDirectory(path string) error {
 	if !filepath.IsAbs(path) {
-		return errors.New("OSIRIS backup directory must be absolute")
+		return errors.New("platform backup directory must be absolute")
 	}
 	if err := os.MkdirAll(path, 0o700); err != nil {
-		return errors.New("OSIRIS backup directory cannot be created")
+		return errors.New("platform backup directory cannot be created")
 	}
 	info, err := os.Lstat(path)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 ||
 		info.Mode().Perm()&0o700 != 0o700 || !ownedByEffectiveUser(info) {
-		return errors.New("OSIRIS backup directory must be owned by the service user with mode 0700 or stricter")
+		return errors.New("platform backup directory must be owned by the service user with mode 0700 or stricter")
 	}
 	return nil
 }
@@ -482,12 +482,12 @@ func secureBackupDirectory(path string) error {
 func readEncryptionKey(path string) ([]byte, error) {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 || !ownedByEffectiveUser(info) || info.Size() != 32 {
-		return nil, errors.New("OSIRIS backup key must be a 32-byte regular file owned by the service user with mode 0600")
+		return nil, errors.New("platform backup key must be a 32-byte regular file owned by the service user with mode 0600")
 	}
 	key, err := os.ReadFile(path)
 	if err != nil || len(key) != 32 {
 		clear(key)
-		return nil, errors.New("OSIRIS backup key cannot be read")
+		return nil, errors.New("platform backup key cannot be read")
 	}
 	return key, nil
 }
@@ -529,7 +529,7 @@ func (s *Service) makePassFile(databaseName string) (string, error) {
 			return "", errors.New("PostgreSQL credentials contain unsupported control characters")
 		}
 	}
-	f, err := os.CreateTemp(s.cfg.OSIRISBackupDir, ".pgpass-*")
+	f, err := os.CreateTemp(s.cfg.PlatformBackupDir, ".pgpass-*")
 	if err != nil {
 		return "", errors.New("create temporary PostgreSQL credential file")
 	}

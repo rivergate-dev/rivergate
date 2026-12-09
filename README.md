@@ -1,14 +1,15 @@
 # Rivergate
 
-[Rivergate](https://rivergate.dev) is an open-source security platform. ANUBIS provides Secrets Management & KMS, HORUS provides PKI & Certificate Management, and OSIRIS provides Observability, Backup & Disaster Recovery for Rivergate itself. See the [product roadmap](docs/product-roadmap.md) for current scope and phase status.
+[Rivergate](https://rivergate.dev) is an open-source security platform. ANUBIS provides Secrets Management & KMS, HORUS provides PKI & Certificate Management, and OSIRIS provides organization-scoped observability for Rivergate services. Platform backup and recovery are separate operator capabilities. See the [product roadmap](docs/product-roadmap.md) for current scope and phase status.
 
 ## Repository layout
 
-- `cmd/api`, `cmd/worker`, `cmd/migrate`, `cmd/osiris-restore`, and key/identity provisioning commands: Go services and operational tools.
+- `cmd/api`, `cmd/worker`, `cmd/migrate`, `cmd/platform-restore`, and key/identity provisioning commands: Go services and operational tools.
 - `api/openapi.yaml`: canonical OpenAPI contract served by the API.
 - `internal/platform/`: shared auth, tenancy, authorization, audit, database, cache, migrations, HTTP and logging foundations.
 - `internal/anubis/`: ANUBIS secrets, encryption, KMS/key providers and dynamic credential packages.
-- `internal/osiris/`: OSIRIS platform observability and encrypted backup/recovery workflows.
+- `internal/osiris/`: OSIRIS observability and tenant-aware operational measurements.
+- `internal/platform/recovery/`: system-administrator backup and restore workflows.
 - `internal/horus/`: CA policy, issuance, inventory, renewal, revocation, CRL/OCSP, ACME and DNS-01 lifecycle; CA key operations are delegated to ANUBIS signing.
 - `internal/platform/migrations/sql`: ordered, embedded PostgreSQL migrations.
 - `dashboard/`: Rivergate's authenticated product dashboard (React, TypeScript and Vite). It is part of this application repo and is not the public rivergate.dev website.
@@ -60,7 +61,7 @@ The Operator is maintained in the sibling `rivergate-operator` repo and its char
 
 ## Phase 8 status: automated checks reported passing; local smoke pending
 
-OSIRIS includes live API/worker and HORUS metrics, OTLP export, dependency and pool health, worker telemetry, backup freshness and a system-admin recovery workspace. It schedules and verifies encrypted PostgreSQL and sanitized configuration backups, records protected key references, and supports isolated restore exercises plus the offline `rivergate-osiris-restore` command. Root and audit signing keys remain under independent operator custody; encrypted-file replication and alert notification are deployment integrations. See the [OSIRIS verification guide](../rivergate-deployment/docs/operations/phase-8-observability.md) and [recovery operations](docs/operations/osiris-recovery.md).
+OSIRIS includes organization-authorized ANUBIS/HORUS operation history, API latency and usage trends, CA/expiry health, current alerts and shared Rivergate service status. Prometheus and OTLP remain deployment interfaces; the native dashboard uses organization-filtered PostgreSQL queries. Platform administrators separately manage encrypted PostgreSQL backups and restore exercises with `rivergate-platform-restore`. Root and audit signing keys remain under independent operator custody; encrypted-file replication and alert notification are deployment integrations. See the [OSIRIS verification guide](../rivergate-deployment/docs/operations/phase-8-observability.md) and [platform recovery operations](docs/operations/platform-recovery.md).
 
 **Authentication flow:** `make bootstrap-admin` creates the initial local administrator and writes its one-time password to an owner-only file. Change the password at first login, configure Keycloak through the authenticated API, and explicitly grant system-admin access to a verified OIDC identity. After handoff, local password login is disabled except during out-of-band recovery (15-minute default, one-hour maximum). See [ADR-0008](docs/decisions/0008-human-authentication.md) and the [developer guide](docs/api/developer-guide.md).
 

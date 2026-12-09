@@ -777,6 +777,9 @@ func (t *Telemetry) Middleware(next http.Handler) http.Handler {
 			method := boundedMethod(r.Method)
 			class := fmt.Sprintf("%dxx", statusWriter.status/100)
 			attrs := []attribute.KeyValue{attribute.String("http.request.method", method), attribute.String("http.route", route), attribute.String("http.response.status_class", class)}
+			if statusWriter.organization != "" && statusWriter.status >= 200 && statusWriter.status < 400 {
+				attrs = append(attrs, attribute.String("organization.id", statusWriter.organization))
+			}
 			t.requestCount.WithLabelValues(method, route, class).Inc()
 			t.requestTime.WithLabelValues(method, route, class).Observe(duration.Seconds())
 			t.requestCountOTel.Add(ctx, 1, metric.WithAttributes(attrs...))
@@ -786,6 +789,10 @@ func (t *Telemetry) Middleware(next http.Handler) http.Handler {
 			if statusWriter.status >= http.StatusInternalServerError {
 				t.requestErrors.Add(1)
 				span.SetStatus(codes.Error, "server error")
+			}
+			if statusWriter.organization != "" && statusWriter.status >= 200 && statusWriter.status < 400 {
+				traceID := trace.SpanFromContext(ctx).SpanContext().TraceID().String()
+				t.recordOrganizationRequest(statusWriter.organization, route, traceID, statusWriter.status, duration)
 			}
 			if strings.Contains(route, "/secrets") || strings.Contains(route, "dynamic-credential") {
 				t.secretOperations.Add(1)
@@ -835,11 +842,23 @@ func (t *Telemetry) Shutdown(ctx context.Context) error {
 
 type statusResponseWriter struct {
 	http.ResponseWriter
-	status      int
-	wroteHeader bool
+	status       int
+	wroteHeader  bool
+	organization string
 }
 
 func (w *statusResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *statusResponseWriter) markOrganization(organization string) { w.organization = organization }
+
+// MarkOrganization marks an authenticated organization-scoped request for
+// tenant telemetry. The caller must invoke it only after authentication; the
+// middleware persists successful operations only.
+func MarkOrganization(w http.ResponseWriter, organization string) {
+	if marker, ok := w.(interface{ markOrganization(string) }); ok && organization != "" {
+		marker.markOrganization(organization)
+	}
+}
 
 func (w *statusResponseWriter) WriteHeader(status int) {
 	if w.wroteHeader || status < 100 || status > 599 {
@@ -870,7 +889,7 @@ func boundedMethod(method string) string {
 	}
 }
 
-var allJobKinds = []string{"audit_checkpoint", "project_key_rotation", "key_hierarchy_rotation", "dynamic_credential_expiry", "secret_rotation_schedule", "osiris_recovery"}
+var allJobKinds = []string{"audit_checkpoint", "project_key_rotation", "key_hierarchy_rotation", "dynamic_credential_expiry", "secret_rotation_schedule", "platform_recovery"}
 
 func validJobKind(kind string) bool {
 	for _, allowed := range allJobKinds {

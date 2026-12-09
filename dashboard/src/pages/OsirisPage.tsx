@@ -1,276 +1,165 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { APIError, request } from "../lib/api";
-import { useState } from "react";
-import { Alert, Button, Card, CardHeader, EmptyState, Meter, PageHeader, Stat, StatusPill, type Tone } from "../components/ui";
+import { useQuery } from "@tanstack/react-query";
+import { Activity, BadgeCheck, KeyRound, Server } from "lucide-react";
+import { APIError, orgPath, request, type Organization } from "../lib/api";
+import { Alert, Card, CardHeader, EmptyState, PageHeader, Stat, StatusPill, type Tone } from "../components/ui";
 
 type ComponentStatus = { name: string; status: "ready" | "unavailable" | "not_configured" };
-type TelemetryOverview = {
+type RequestSummary = { requests_24_hours: number; average_ms: number; p95_ms: number };
+type OperationSummary = { operations_24_hours: number; failures_24_hours: number };
+type TelemetryEvent = {
+  occurred_at: string;
+  component: "anubis" | "horus";
+  action: string;
+  outcome: string;
+  route?: string;
+  duration_ms?: number;
+  trace_id?: string;
+};
+type Overview = {
   sampled_at: string;
-  api: {
-    service: string;
-    started_at: string;
-    uptime_seconds: number;
-    requests_since_start: number;
-    server_errors_since_start: number;
-    average_request_seconds: number;
-    otlp_export_configured: boolean;
-    otlp_logs_configured: boolean;
-    otlp_metrics_configured: boolean;
-    otlp_traces_configured: boolean;
-    prometheus_scrape_configured: boolean;
-    secret_operations_since_start: number;
-    secret_failures_since_start: number;
-    key_operations_since_start: number;
-    key_failures_since_start: number;
-    horus_operations_since_start: number;
-    horus_failures_since_start: number;
-  };
+  api: Record<string, RequestSummary>;
+  usage_trend: { date: string; component: "anubis" | "horus"; requests: number }[];
+  anubis: Record<string, OperationSummary>;
+  horus: Record<string, OperationSummary>;
+  authorities: { kind: string; status: string; count: number }[];
+  expired_certificates: number;
+  expiry_timeline: { date: string; count: number }[];
+  events: TelemetryEvent[];
   components: ComponentStatus[];
-  pools: {
-    postgres: { available: boolean; total: number; acquired: number; idle: number; max: number; acquire_wait_seconds: number; empty_acquire_count: number; cancelled_acquire_count: number };
-    redis: { available: boolean; total: number; idle: number; pending: number; hits: number; misses: number; timeouts: number; wait_seconds: number };
-  };
-  rotation: { available: boolean; active_project_key_jobs: number; active_hierarchy_key_jobs: number; pending_secret_replacements: number; pending_lease_revocations: number; failed_leases_last_day: number };
-  horus: { available: boolean; active_authorities: number; active_certificates: number; expiring_within_30_days: number; issued_last_24_hours: number; renewed_last_24_hours: number; revoked_last_24_hours: number };
-  worker_telemetry_available: boolean;
-  worker_telemetry?: { service: string; uptime_seconds: number; jobs: { kind: string; runs: number; failures: number; worked_batches: number; average_duration_seconds: number }[] };
-  active_alerts: string[];
+  alerts: string[];
 };
 
-function elapsed(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return "Unavailable";
-  const total = Math.floor(seconds);
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const remainder = total % 60;
-  if (hours > 0) return `${hours}h ${minutes}m`;
-  if (minutes > 0) return `${minutes}m ${remainder}s`;
-  return `${remainder}s`;
+const zeroOperations: OperationSummary = { operations_24_hours: 0, failures_24_hours: 0 };
+const labels: Record<string, string> = {
+  secrets: "Secret operations",
+  encryption: "KMS and encryption",
+  dynamic_secrets: "Dynamic credentials",
+  issuance: "Certificate issuance",
+  renewal: "Certificate renewals",
+  revocation: "Revocations",
+  authority: "CA operations",
+  acme: "ACME activity",
+  dns_provider: "DNS provider activity",
+};
+
+function componentTone(status: ComponentStatus["status"]): Tone {
+  return status === "ready" ? "ok" : status === "unavailable" ? "bad" : "neutral";
 }
 
-const ms = (seconds: number) => `${(seconds * 1000).toFixed(1)} ms`;
-const componentTone = (status: ComponentStatus["status"]): Tone => (status === "ready" ? "ok" : status === "not_configured" ? "neutral" : "bad");
+function dateTime(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "Unknown" : date.toLocaleString();
+}
 
-export function OsirisPage() {
+function OperationCard({ title, summary }: { title: string; summary: OperationSummary }) {
+  return <Card>
+    <CardHeader title={title} action={<StatusPill tone={summary.failures_24_hours > 0 ? "warn" : "ok"}>{summary.failures_24_hours} failures</StatusPill>} />
+    <p className="tabular text-2xl font-semibold">{summary.operations_24_hours.toLocaleString()}</p>
+    <p className="mt-1 text-xs text-dim">Authorized operations in the last 24 hours</p>
+  </Card>;
+}
+
+export function OsirisPage({ organization }: { organization: Organization | null }) {
   const overview = useQuery({
-    queryKey: ["osiris-overview"],
-    queryFn: () => request<TelemetryOverview>("/api/v1/system/observability"),
-    refetchInterval: 15_000,
+    queryKey: ["osiris-organization", organization?.id],
+    queryFn: () => request<Overview>(`${orgPath(organization!.id)}/osiris/overview`),
+    enabled: Boolean(organization),
+    refetchInterval: 30_000,
     retry: false,
   });
 
-  if (overview.isPending) return <Card className="text-sm text-muted">Loading live OSIRIS telemetry…</Card>;
-  if (overview.isError) return <Alert tone="bad" title="OSIRIS data unavailable">{overview.error instanceof APIError ? overview.error.message : "Rivergate could not read operational telemetry."}</Alert>;
+  if (!organization) return <EmptyState title="Choose an organization" detail="OSIRIS shows telemetry only for an organization you can access." />;
+  if (overview.isPending) return <Card className="text-sm text-muted">Loading OSIRIS for {organization.display_name}…</Card>;
+  if (overview.isError) return <Alert tone="bad" title="Organization OSIRIS data unavailable">{overview.error instanceof APIError ? overview.error.message : "Rivergate could not read this organization's telemetry."}</Alert>;
 
-  const { api, pools, rotation, components, worker_telemetry: worker } = overview.data;
   const data = overview.data;
-  const pgHot = pools.postgres.available && pools.postgres.max > 0 && pools.postgres.acquired / pools.postgres.max >= 0.9;
-  const rotationWork = rotation.available && (rotation.pending_lease_revocations > 0 || rotation.failed_leases_last_day > 0);
-  const hasNotConfigured = components.some((component) => component.status === "not_configured");
+  const anubisAPI = data.api.anubis ?? { requests_24_hours: 0, average_ms: 0, p95_ms: 0 };
+  const horusAPI = data.api.horus ?? { requests_24_hours: 0, average_ms: 0, p95_ms: 0 };
+  const sampledAt = new Date(data.sampled_at).getTime();
+  const expirySoon = data.expiry_timeline.filter((item) => new Date(item.date).getTime() < sampledAt + 30 * 24 * 60 * 60 * 1000).reduce((sum, item) => sum + item.count, 0);
+  const maxUsage = Math.max(1, ...data.usage_trend.map((item) => item.requests));
 
-  return (
-    <section className="grid gap-6" aria-labelledby="osiris-title">
-      <PageHeader
-        eyebrow="OSIRIS · Observability, Backup & Disaster Recovery"
-        id="osiris-title"
-        title="Live service health"
-        description="Live Rivergate health, service signals, encrypted backup status and isolated restore exercises. Process totals reset on restart."
-        actions={<p className="tabular text-[11px] text-dim">Updated {new Date(data.sampled_at).toLocaleTimeString()} · refreshes every 15s</p>}
-      />
+  return <section className="grid gap-6" aria-labelledby="osiris-title">
+    <PageHeader
+      eyebrow="OSIRIS · Organization observability"
+      id="osiris-title"
+      title={`${organization.display_name} health and activity`}
+      description="ANUBIS, HORUS and API signals scoped to this organization. Platform dependency status is shared across Rivergate."
+      actions={<p className="tabular text-[11px] text-dim">Updated {dateTime(data.sampled_at)} · refreshes every 30s</p>}
+    />
 
-      {data.active_alerts.length > 0 && (
-        <Alert title="Needs attention"><ul className="grid gap-1">{data.active_alerts.map((alert) => <li key={alert}>{alert}</li>)}</ul></Alert>
-      )}
+    {data.alerts.length > 0 && <Alert tone="warn" title="Organization alerts"><ul className="grid gap-1">{data.alerts.map((item) => <li key={item}>{item}</li>)}</ul></Alert>}
 
-      <div>
-        <h3 className="mb-3 text-xs font-semibold uppercase tracking-[0.14em] text-dim">API</h3>
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <Stat label="API requests" value={api.requests_since_start.toLocaleString()} detail={`Process uptime ${elapsed(api.uptime_seconds)}`} />
-          <Stat label="Average request rate" value={`${(api.requests_since_start / Math.max(api.uptime_seconds, 1)).toFixed(2)} req/s`} detail="Process-lifetime mean; Prometheus provides time-window rates" />
-          <Stat label="Server errors" value={api.server_errors_since_start.toLocaleString()} detail="HTTP 5xx since process start" tone={api.server_errors_since_start > 0 ? "warn" : "neutral"} />
-          <Stat label="Average request time" value={ms(api.average_request_seconds)} detail="Since API process start" />
-          <Stat label="Secret operations" value={api.secret_operations_since_start.toLocaleString()} detail={`${api.secret_failures_since_start.toLocaleString()} failed · since API start`} tone={api.secret_failures_since_start > 0 ? "warn" : "neutral"} />
-          <Stat label="Key operations" value={api.key_operations_since_start.toLocaleString()} detail={`${api.key_failures_since_start.toLocaleString()} failed · since API start`} tone={api.key_failures_since_start > 0 ? "warn" : "neutral"} />
-          <Stat label="HORUS operations" value={api.horus_operations_since_start.toLocaleString()} detail={`${api.horus_failures_since_start.toLocaleString()} failed · since API start`} tone={api.horus_failures_since_start > 0 ? "warn" : "neutral"} />
-          <Stat label="Telemetry exports" value={api.otlp_export_configured ? "OTLP configured" : "Scrape only"} detail={`logs ${api.otlp_logs_configured ? "on" : "off"} · metrics ${api.otlp_metrics_configured ? "on" : "off"} · traces ${api.otlp_traces_configured ? "on" : "off"} · Prometheus ${api.prometheus_scrape_configured ? "on" : "off"}`} />
-        </div>
+    <div>
+      <h2 className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-dim"><Activity size={14} />Overview and API performance</h2>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Stat label="ANUBIS API requests" value={anubisAPI.requests_24_hours.toLocaleString()} detail={`Mean ${anubisAPI.average_ms.toFixed(1)} ms · p95 ${anubisAPI.p95_ms.toFixed(1)} ms`} />
+        <Stat label="HORUS API requests" value={horusAPI.requests_24_hours.toLocaleString()} detail={`Mean ${horusAPI.average_ms.toFixed(1)} ms · p95 ${horusAPI.p95_ms.toFixed(1)} ms`} />
+        <Stat label="Certificates expiring" value={expirySoon.toLocaleString()} detail="Active certificates within 30 days" tone={expirySoon > 0 ? "warn" : "neutral"} />
+        <Stat label="Expired certificates" value={data.expired_certificates.toLocaleString()} detail="Expired or past not-after date" tone={data.expired_certificates > 0 ? "bad" : "neutral"} />
+        <Stat label="Recent operational events" value={data.events.length.toLocaleString()} detail="Organization-scoped ANUBIS and HORUS history" />
       </div>
+    </div>
 
-      <div>
-        <h3 className="mb-3 text-xs font-semibold uppercase tracking-[0.14em] text-dim">HORUS certificate lifecycle</h3>
-        {!data.horus.available ? <Alert title="HORUS lifecycle metrics unavailable">Certificate lifecycle state could not be sampled from PostgreSQL.</Alert> : <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          <Stat label="Active certificate authorities" value={data.horus.active_authorities.toLocaleString()} detail="Rivergate managed and external trust records" />
-          <Stat label="Active certificates" value={data.horus.active_certificates.toLocaleString()} detail={`${data.horus.expiring_within_30_days.toLocaleString()} expire within 30 days`} tone={data.horus.expiring_within_30_days > 0 ? "warn" : "neutral"} />
-          <Stat label="Certificates · 24 hours" value={data.horus.issued_last_24_hours.toLocaleString()} detail={`${data.horus.renewed_last_24_hours.toLocaleString()} renewals · ${data.horus.revoked_last_24_hours.toLocaleString()} revocations`} />
-        </div>}
+    <div>
+      <h2 className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-dim"><KeyRound size={14} />ANUBIS · Secrets and KMS</h2>
+      <div className="grid gap-4 md:grid-cols-3">
+        <OperationCard title={labels.secrets} summary={data.anubis.secrets ?? zeroOperations} />
+        <OperationCard title={labels.encryption} summary={data.anubis.encryption ?? zeroOperations} />
+        <OperationCard title={labels.dynamic_secrets} summary={data.anubis.dynamic_secrets ?? zeroOperations} />
       </div>
+      <p className="mt-2 text-xs leading-5 text-dim">Secret values, key material, credentials and authentication tokens are excluded. Workload authentication is not attributed to an organization until the workload performs an authorized organization-scoped operation.</p>
+    </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card aria-labelledby="pg-pool">
-          <CardHeader id="pg-pool" title="PostgreSQL pool" description="Connections acquired of the configured maximum." action={pools.postgres.available ? <StatusPill tone={pgHot ? "warn" : "ok"}>{pgHot ? "Near capacity" : "Healthy"}</StatusPill> : <StatusPill tone="neutral">Not sampled</StatusPill>} />
-          {pools.postgres.available ? <>
-            <p className="tabular text-2xl font-semibold">{`${pools.postgres.acquired} / ${pools.postgres.max} acquired`}</p>
-            <div className="mt-3"><Meter label="PostgreSQL connections acquired" max={pools.postgres.max} value={pools.postgres.acquired} /></div>
-            <p className="mt-3 text-xs leading-5 text-dim">{pools.postgres.idle} idle · {pools.postgres.empty_acquire_count.toLocaleString()} waits for a free connection · {ms(pools.postgres.acquire_wait_seconds)} cumulative wait</p>
-          </> : <p className="text-sm text-dim">Pool stats have not been sampled.</p>}
-        </Card>
-        <Card aria-labelledby="redis-pool">
-          <CardHeader id="redis-pool" title="Redis pool" description="Connection pool state and cache activity." action={pools.redis.available ? <StatusPill tone={pools.redis.timeouts > 0 ? "warn" : "ok"}>{pools.redis.timeouts > 0 ? "Timeouts seen" : "Healthy"}</StatusPill> : <StatusPill tone="neutral">Not sampled</StatusPill>} />
-          {pools.redis.available ? <>
-            <p className="tabular text-2xl font-semibold">{`${pools.redis.total} connections`}</p>
-            <p className="mt-3 text-xs leading-5 text-dim">{pools.redis.idle} idle · {pools.redis.pending} pending · {pools.redis.timeouts.toLocaleString()} timeouts · {ms(pools.redis.wait_seconds)} cumulative wait</p>
-            <p className="mt-1 text-xs leading-5 text-dim">{pools.redis.hits.toLocaleString()} hits · {pools.redis.misses.toLocaleString()} misses from the connection pool</p>
-          </> : <p className="text-sm text-dim">Pool stats have not been sampled.</p>}
-        </Card>
+    <div>
+      <h2 className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-dim"><BadgeCheck size={14} />HORUS · Certificate lifecycle</h2>
+      <div className="grid gap-4 md:grid-cols-3">
+        <OperationCard title={labels.issuance} summary={data.horus.issuance ?? zeroOperations} />
+        <OperationCard title={labels.renewal} summary={data.horus.renewal ?? zeroOperations} />
+        <OperationCard title={labels.revocation} summary={data.horus.revocation ?? zeroOperations} />
+        <OperationCard title={labels.acme} summary={data.horus.acme ?? zeroOperations} />
+        <OperationCard title={labels.dns_provider} summary={data.horus.dns_provider ?? zeroOperations} />
       </div>
+    </div>
 
-      <div>
-        <h3 className="mb-3 text-xs font-semibold uppercase tracking-[0.14em] text-dim">Rotation and leases</h3>
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          <Stat label="Project key rotation" value={rotation.available ? `${rotation.active_project_key_jobs} active` : "Unavailable"} detail="Aggregate running project key rewrap jobs" />
-          <Stat label="Key hierarchy rotation" value={rotation.available ? `${rotation.active_hierarchy_key_jobs} active` : "Unavailable"} detail="Aggregate running organization/root key rewrap jobs" />
-          <Stat label="Replacement and lease work" value={rotation.available ? `${rotation.pending_secret_replacements} replacements` : "Unavailable"} detail={rotation.available ? `${rotation.pending_lease_revocations} revocations pending · ${rotation.failed_leases_last_day} lease failures in 24h` : "Rotation state query is unavailable."} tone={rotationWork ? "warn" : "neutral"} />
-        </div>
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <Card aria-labelledby="components-title">
-          <CardHeader id="components-title" title="Services and dependencies" description="Sampled from live health checks." />
-          <ul className="divide-y divide-line">{components.map((component) => <li className="flex items-center justify-between gap-3 py-3" key={component.name}><span className="text-sm capitalize">{component.name}</span><StatusPill tone={componentTone(component.status)}>{component.status.replaceAll("_", " ")}</StatusPill></li>)}</ul>
-          {hasNotConfigured && <p className="mt-3 text-xs leading-5 text-dim">A missing optional worker health URL is shown as not configured. Configure it to include worker readiness here.</p>}
-        </Card>
-
-        <Card aria-labelledby="worker-jobs-title">
-          <CardHeader id="worker-jobs-title" title="Worker and rotation jobs" description="Process-lifetime batch results and average duration." />
-          {!data.worker_telemetry_available || !worker ? <Alert title="Worker job telemetry unavailable">Check the private worker health endpoint.</Alert> : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[480px] text-left text-sm">
-                <thead className="text-xs text-dim"><tr><th className="py-2 font-medium">Job</th><th className="py-2 text-right font-medium">Runs</th><th className="py-2 text-right font-medium">Failures</th><th className="py-2 text-right font-medium">Batches</th><th className="py-2 text-right font-medium">Avg duration</th></tr></thead>
-                <tbody className="tabular divide-y divide-line">{worker.jobs.map((job) => <tr key={job.kind}><th className="py-3 font-medium capitalize">{job.kind.replaceAll("_", " ")}</th><td className="py-3 text-right text-muted">{job.runs.toLocaleString()}</td><td className={`py-3 text-right ${job.failures > 0 ? "font-semibold text-warn" : "text-muted"}`}>{job.failures.toLocaleString()}</td><td className="py-3 text-right text-muted">{job.worked_batches.toLocaleString()}</td><td className="py-3 text-right text-muted">{ms(job.average_duration_seconds)}</td></tr>)}</tbody>
-              </table>
-            </div>
-          )}
-        </Card>
-      </div>
-
+    <div className="grid gap-4 xl:grid-cols-2">
       <Card>
-        <CardHeader title="Export and privacy" />
-        <p className="text-sm leading-6 text-muted">Scrape metrics from each process on its private metrics listener. Configure an OTLP HTTP collector with the standard OpenTelemetry endpoint variables to export logs, metrics and sampled traces. Rivergate keeps structured logs on stdout and adds trace and span IDs when a sampled request span is active.</p>
-        <p className="mt-2 text-xs leading-5 text-dim">Telemetry labels use route templates, methods, response classes, dependency names and fixed worker job kinds. Secret values, request bodies, tenant IDs and secret identifiers are not recorded.</p>
+        <CardHeader title="Certificate expiry timeline" description="Active certificates expiring in the next 90 days." />
+        {data.expiry_timeline.length === 0 ? <p className="text-sm text-dim">No active certificates expire in this window.</p> : <div className="grid gap-2">{data.expiry_timeline.map((item) => <div className="grid grid-cols-[6rem_1fr_2.5rem] items-center gap-3" key={item.date}>
+          <span className="text-xs text-muted">{new Date(item.date).toLocaleDateString()}</span>
+          <div className="h-2 overflow-hidden rounded bg-surface-2"><div className="h-full rounded bg-brand" style={{ width: `${Math.max(4, item.count / Math.max(...data.expiry_timeline.map((entry) => entry.count)) * 100)}%` }} /></div>
+          <span className="tabular text-right text-xs text-text">{item.count}</span>
+        </div>)}</div>}
       </Card>
-      <RecoveryWorkspace />
-    </section>
-  );
-}
-
-type RecoveryStatus = {
-  sampled_at: string;
-  enabled: boolean;
-  restore_enabled: boolean;
-  tool_ready: boolean;
-  tool_error?: string;
-  backup_interval: string;
-  backup_interval_seconds: number;
-  retention_count: number;
-  encryption: string;
-  encryption_key_id?: string;
-  required_root_keys: { id: string; version: number }[];
-  latest_backup_at?: string;
-  latest_verified_at?: string;
-  pending_jobs: number;
-  last_restore_exercise?: { id: string; backup_id: string; target_database: string; status: string; report: { checks?: Record<string, number | boolean> }; started_at: string; completed_at?: string };
-  recovery_notice: string;
-};
-type RecoveryBackup = {
-  id: string;
-  status: string;
-  manifest: {
-    format_version: number; created_at: string; database_name: string; schema_version: number;
-    database_bytes: number; configuration_bytes: number; encryption: string; encryption_key_id: string;
-    required_root_keys: { id: string; version: number }[]; audit_checkpoint_count: number;
-    audit_signer_key_ids: string[]; organizations: number; projects: number; secret_versions: number;
-    key_records: number; certificate_authorities: number; certificates: number;
-  };
-  encrypted_bytes: number;
-  created_at: string;
-  verified_at?: string;
-};
-type RecoveryJob = { id: string; type: string; backup_id?: string; requested_by: string; status: string; error_code?: string; result: { message?: string; checks?: Record<string, number | boolean> }; created_at: string; started_at?: string; completed_at?: string };
-const recoveryPath = "/api/v1/system/osiris/recovery/";
-const recoveredDate = (value?: string) => value ? new Date(value).toLocaleString() : "—";
-const bytesLabel = (value: number) => value < 1024 ** 2 ? `${(value / 1024).toFixed(1)} KiB` : `${(value / (1024 ** 2)).toFixed(1)} MiB`;
-
-function RecoveryWorkspace() {
-  const client = useQueryClient();
-  const [busy, setBusy] = useState("");
-  const [message, setMessage] = useState("");
-  const status = useQuery({ queryKey: ["osiris-recovery-status"], queryFn: () => request<RecoveryStatus>(recoveryPath), refetchInterval: 15_000, retry: false });
-  const backups = useQuery({ queryKey: ["osiris-backups"], queryFn: () => request<{ items: RecoveryBackup[] }>(`${recoveryPath}backups`), refetchInterval: 15_000, retry: false });
-  const jobs = useQuery({ queryKey: ["osiris-recovery-jobs"], queryFn: () => request<{ items: RecoveryJob[] }>(`${recoveryPath}jobs`), refetchInterval: 5_000, retry: false });
-
-  async function runAction(action: string, path: string) {
-    setBusy(action);
-    setMessage("");
-    try {
-      await request(path, "POST", {});
-      setMessage(`${action} queued. The worker will update its status here.`);
-      await Promise.all([
-        client.invalidateQueries({ queryKey: ["osiris-recovery-status"] }),
-        client.invalidateQueries({ queryKey: ["osiris-recovery-jobs"] }),
-      ]);
-    } catch (error) {
-      setMessage(error instanceof APIError ? error.message : `${action} could not be queued.`);
-    } finally { setBusy(""); }
-  }
-
-  if (status.isPending) return <Card><CardHeader title="Backup and disaster recovery" description="Loading the recovery catalog and configured custody metadata." /></Card>;
-  if (status.isError) return <Card><CardHeader title="Backup and disaster recovery" /><Alert tone="bad" title="Recovery status unavailable">{status.error instanceof APIError ? status.error.message : "OSIRIS could not read the recovery catalog."}</Alert></Card>;
-  const data = status.data;
-  const failedJobs = jobs.data?.items.filter((job) => job.status === "failed") ?? [];
-  const intervalMillis = data.backup_interval_seconds * 1000;
-  const stale = data.enabled && (!data.latest_backup_at || new Date(data.sampled_at).getTime() - new Date(data.latest_backup_at).getTime() > intervalMillis * 1.5);
-
-  return <section className="grid gap-4" aria-labelledby="osiris-recovery-title">
-    <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-base font-semibold" id="osiris-recovery-title">Backup and disaster recovery</h2><p className="mt-1 text-xs text-muted">Rivergate platform state only. Backups are encrypted before storage.</p></div>
-      <div className="flex gap-2"><Button disabled={!data.enabled || !data.tool_ready || !!busy} onClick={() => void runAction("Backup", `${recoveryPath}backups`)} variant="primary">{busy === "Backup" ? "Queueing…" : "Run backup"}</Button></div>
+      <Card>
+        <CardHeader title="Certificate authority health" description="Status grouped by CA type; this organization's hierarchy only." />
+        {data.authorities.length === 0 ? <p className="text-sm text-dim">No certificate authorities are registered.</p> : <div className="grid gap-2">{data.authorities.map((item) => <div className="flex items-center justify-between rounded-lg border border-line px-3 py-2" key={`${item.kind}-${item.status}`}><span className="text-sm capitalize text-text">{item.kind} · {item.status}</span><span className="tabular text-sm text-muted">{item.count}</span></div>)}</div>}
+      </Card>
     </div>
-    {message && <Alert title={message} tone={message.includes("could not") ? "bad" : "warn"} />}
-    {!data.enabled && <Alert title="Encrypted backups are not configured" tone="warn">Set OSIRIS_BACKUP_DIR and OSIRIS_BACKUP_KEY_FILE on the API and worker. The key file must be a separate 32-byte, mode 0600 secret. Mount the backup directory as persistent private storage.</Alert>}
-    {data.enabled && !data.tool_ready && <Alert title="PostgreSQL backup tools unavailable" tone="bad">{data.tool_error}</Alert>}
-    {stale && <Alert title="Backup is missing or stale" tone="warn">No successful backup was recorded within the configured {data.backup_interval} interval.</Alert>}
-    {failedJobs.length > 0 && <Alert title={`${failedJobs.length} recovery job${failedJobs.length === 1 ? "" : "s"} failed`} tone="bad">Most recent failure: {failedJobs[0].type.replaceAll("_", " ")} · {failedJobs[0].error_code ?? "see worker logs"}.</Alert>}
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      <Stat label="Latest backup" value={data.latest_backup_at ? recoveredDate(data.latest_backup_at) : "None"} detail={`${data.pending_jobs} queued or running jobs`} tone={stale ? "warn" : "neutral"} />
-      <Stat label="Latest integrity check" value={recoveredDate(data.latest_verified_at)} detail="Manifest MAC, encrypted data and pg_restore archive listing" />
-      <Stat label="Retention" value={data.enabled ? `${data.retention_count} backups` : "Not configured"} detail={`Schedule interval ${data.backup_interval}`} />
-      <Stat label="Isolated restore target" value={data.restore_enabled ? "Configured" : "Not configured"} detail="Restore rehearsal only; production is never overwritten" tone={data.restore_enabled ? "ok" : "warn"} />
-    </div>
-    {data.enabled && <Card>
-      <CardHeader title="Encryption and key recovery references" description={`${data.encryption} · backup key fingerprint ${data.encryption_key_id ?? "unavailable"}`} />
-      <p className="text-xs leading-5 text-muted">{data.recovery_notice}</p>
-      <div className="mt-3 flex flex-wrap gap-2">{data.required_root_keys.length === 0 ? <StatusPill tone="neutral">No organization root references found</StatusPill> : data.required_root_keys.map((key) => <span className="rounded-md border border-line bg-bg px-2 py-1 font-mono text-[10px] text-muted" key={`${key.id}:${key.version}`}>{key.id} · v{key.version}</span>)}</div>
-      <p className="mt-3 text-[11px] leading-5 text-dim">Root key bytes, audit signing private keys, Redis state and Kubernetes target Secret values are not in database backups. Protect the referenced key versions and their recovery instructions in a separate failure domain.</p>
-    </Card>}
+
     <Card>
-      <CardHeader title="Encrypted recovery points" description="Database, schema, secret-envelope, key hierarchy, HORUS and audit checkpoint metadata are captured in each manifest." />
-      {backups.isError && <Alert tone="bad" title="Backup catalog unavailable">{backups.error instanceof APIError ? backups.error.message : "Could not load backup history."}</Alert>}
-      {backups.data?.items.length === 0 && <EmptyState title="No backup records" detail="Run a backup to create the first encrypted recovery point." />}
-      {backups.data && backups.data.items.length > 0 && <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-xs"><thead className="text-[10px] uppercase tracking-wide text-dim"><tr><th className="pb-2">Created</th><th className="pb-2">Status</th><th className="pb-2">Size</th><th className="pb-2">Contents</th><th className="pb-2">Actions</th></tr></thead><tbody className="divide-y divide-line">{backups.data.items.map((backup) => <tr key={backup.id}>
-        <td className="py-3 pr-3"><p className="text-text">{recoveredDate(backup.created_at)}</p><p className="mt-1 font-mono text-[10px] text-dim">{backup.id}</p><p className="mt-1 text-[10px] text-dim">verified {recoveredDate(backup.verified_at)}</p></td>
-        <td className="py-3 pr-3"><StatusPill tone={backup.status === "ready" ? "ok" : "bad"}>{backup.status}</StatusPill></td>
-        <td className="py-3 pr-3 text-muted">{bytesLabel(backup.encrypted_bytes)}</td>
-        <td className="py-3 pr-3 text-muted">{backup.manifest.organizations} orgs · {backup.manifest.secret_versions} secret versions · {backup.manifest.key_records} keys · {backup.manifest.certificates} certificates</td>
-        <td className="py-3"><div className="flex gap-2"><Button disabled={!!busy || backup.status !== "ready"} onClick={() => void runAction("Verify", `${recoveryPath}backups/${encodeURIComponent(backup.id)}/verify`)}>Verify</Button><Button disabled={!!busy || !data.restore_enabled || backup.status !== "ready"} onClick={() => { if (window.confirm(`Restore ${backup.id} into the configured isolated database ${data.last_restore_exercise?.target_database ?? "rivergate_restore_*"}? The target must be empty.`)) void runAction("Restore rehearsal", `${recoveryPath}backups/${encodeURIComponent(backup.id)}/restore-tests`); }}>Restore test</Button></div></td>
-      </tr>)}</tbody></table></div>}
+      <CardHeader title="Usage trend · 30 days" description="Successful organization-scoped ANUBIS and HORUS API requests." />
+      {data.usage_trend.length === 0 ? <p className="text-sm text-dim">Request history will appear after an authorized ANUBIS or HORUS operation.</p> : <div className="grid gap-2">{data.usage_trend.slice(-20).map((item) => <div className="grid grid-cols-[6rem_4rem_1fr_3rem] items-center gap-3" key={`${item.date}-${item.component}`}>
+        <span className="text-xs text-muted">{new Date(item.date).toLocaleDateString()}</span>
+        <span className="text-[11px] uppercase text-dim">{item.component}</span>
+        <div className="h-2 overflow-hidden rounded bg-surface-2"><div className={`h-full rounded ${item.component === "horus" ? "bg-ok" : "bg-brand"}`} style={{ width: `${Math.max(3, item.requests / maxUsage * 100)}%` }} /></div>
+        <span className="tabular text-right text-xs text-text">{item.requests}</span>
+      </div>)}</div>}
     </Card>
-    {data.last_restore_exercise && <Card><CardHeader title="Last restore exercise" description={`${data.last_restore_exercise.target_database} · ${recoveredDate(data.last_restore_exercise.started_at)}`} action={<StatusPill tone={data.last_restore_exercise.status === "passed" ? "ok" : data.last_restore_exercise.status === "failed" ? "bad" : "neutral"}>{data.last_restore_exercise.status}</StatusPill>} />
-      <p className="text-xs leading-5 text-muted">Checks include schema compatibility, sample project-key unwrap, sample secret-envelope authentication, audit hash-chain verification and signed checkpoint verification.</p>
-      {data.last_restore_exercise.report.checks && <div className="mt-3 flex flex-wrap gap-2">{Object.entries(data.last_restore_exercise.report.checks).map(([name, value]) => <span className="rounded-md border border-line bg-bg px-2 py-1 text-[10px] text-muted" key={name}>{name.replaceAll("_", " ")}: {String(value)}</span>)}</div>}
-    </Card>}
-    <Card><CardHeader title="Recent recovery jobs" description="Backup work runs asynchronously in the Rivergate worker." />
-      {jobs.isError && <Alert tone="bad" title="Recovery jobs unavailable">{jobs.error instanceof APIError ? jobs.error.message : "Could not load recovery job history."}</Alert>}
-      {jobs.data?.items.length === 0 && <p className="text-xs text-dim">No recovery jobs recorded.</p>}
-      {jobs.data && jobs.data.items.length > 0 && <ul className="divide-y divide-line">{jobs.data.items.slice(0, 8).map((job) => <li className="flex flex-wrap items-center justify-between gap-3 py-2.5" key={job.id}><div><p className="text-xs font-medium text-text">{job.type.replaceAll("_", " ")} {job.backup_id && <span className="font-mono text-[10px] text-dim">· {job.backup_id}</span>}</p><p className="mt-1 text-[10px] text-dim">{recoveredDate(job.created_at)} · requested by {job.requested_by}</p>{job.error_code && <p className="mt-1 text-[10px] text-bad">{job.error_code}</p>}</div><StatusPill tone={job.status === "completed" ? "ok" : job.status === "failed" ? "bad" : "neutral"}>{job.status}</StatusPill></li>)}</ul>}
+
+    <div>
+      <h2 className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-dim"><Server size={14} />Shared Rivergate services</h2>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{data.components.map((item) => <Card className="flex items-center justify-between gap-3" key={item.name}><span className="text-sm capitalize text-text">{item.name}</span><StatusPill tone={componentTone(item.status)}>{item.status.replaceAll("_", " ")}</StatusPill></Card>)}</div>
+      <p className="mt-2 text-xs text-dim">PostgreSQL, Redis and worker status describe the shared Rivergate deployment and do not reveal other organizations' activity.</p>
+    </div>
+
+    <Card>
+      <CardHeader title="Events and trace references" description="Recent durable operation history and successful request traces for this organization." />
+      {data.events.length === 0 ? <EmptyState title="No recent events" detail="ANUBIS and HORUS events will appear here when the organization uses those services." /> : <div className="overflow-x-auto"><table className="w-full min-w-[42rem] text-left text-xs">
+        <thead className="text-dim"><tr><th className="pb-2 font-medium">Time</th><th className="pb-2 font-medium">Module</th><th className="pb-2 font-medium">Action</th><th className="pb-2 font-medium">Outcome</th><th className="pb-2 font-medium">Duration / trace</th></tr></thead>
+        <tbody className="divide-y divide-line">{data.events.map((event, index) => <tr key={`${event.occurred_at}-${event.action}-${index}`}><td className="py-2.5 text-muted">{dateTime(event.occurred_at)}</td><td className="py-2.5 uppercase text-text">{event.component}</td><td className="max-w-xs truncate py-2.5 font-mono text-[11px] text-text" title={event.route ?? event.action}>{event.route ?? event.action}</td><td className="py-2.5 text-muted">{event.outcome}</td><td className="py-2.5 font-mono text-[10px] text-dim">{event.trace_id ? `${event.duration_ms?.toFixed(1) ?? "—"} ms · ${event.trace_id}` : "Audit event"}</td></tr>)}</tbody>
+      </table></div>}
+      <p className="mt-3 text-xs leading-5 text-dim">Trace references include the organization attribute in exported OpenTelemetry spans. Configure the OTLP collector and trace backend to enforce organization-based access before sharing trace access.</p>
     </Card>
   </section>;
 }

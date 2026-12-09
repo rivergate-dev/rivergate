@@ -70,6 +70,71 @@ export type KeyRotationJob = {
   completed_at?: string;
 };
 
+export type CertificatePolicy = {
+  max_validity_days: number;
+  allowed_dns: string[];
+  allowed_ip_cidrs?: string[];
+  allowed_email_domains?: string[];
+  allow_ip?: boolean;
+  allow_email?: boolean;
+  allowed_eku: string[];
+  required_eku?: string[];
+};
+export type CertificateAuthority = {
+  id: string;
+  organization_id: string;
+  project_id: string;
+  parent_ca_id?: string;
+  name: string;
+  type: string;
+  certificate_pem: string;
+  certificate_chain_pem?: string;
+  path_length?: number;
+  policy: CertificatePolicy;
+  status: string;
+  created_at: string;
+};
+export type Certificate = {
+  id: string;
+  organization_id: string;
+  project_id: string;
+  ca_id: string;
+  serial_number: string;
+  certificate_pem: string;
+  certificate_chain_pem?: string;
+  subject: Record<string, unknown>;
+  dns_names: string[];
+  ip_addresses: string[];
+  email_addresses: string[];
+  purpose: string;
+  owner_principal_id: string;
+  status: string;
+  not_before: string;
+  not_after: string;
+  revoked_at?: string;
+  revocation_reason?: number;
+  supersedes_certificate_id?: string;
+  provenance: string;
+  acme_account_id?: string;
+  created_at: string;
+};
+export type ACMEAccount = {
+  id: string;
+  directory_url: string;
+  account_url: string;
+  contact: string[];
+  status: string;
+  created_at: string;
+};
+export type DNSProvider = {
+  id: string;
+  name: string;
+  type: string;
+  zone_name: string;
+  status: string;
+  created_at: string;
+};
+
 export class APIError extends Error {
   constructor(message: string, readonly status: number, readonly code = "request_failed") {
     super(message);

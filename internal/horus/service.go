@@ -105,6 +105,8 @@ type Certificate struct {
 	RevokedAt           *time.Time      `json:"revoked_at,omitempty"`
 	RevocationReason    *int            `json:"revocation_reason,omitempty"`
 	SupersedesID        string          `json:"supersedes_certificate_id,omitempty"`
+	Provenance          string          `json:"provenance"`
+	ACMEAccountID       string          `json:"acme_account_id,omitempty"`
 	CreatedAt           time.Time       `json:"created_at"`
 }
 
@@ -603,7 +605,7 @@ func (s *Service) ListCertificates(ctx context.Context, org, project, principal 
 	}
 	rows, err := s.pool.Query(ctx, `SELECT certificate_id,organization_id,project_id,ca_id,serial_number,certificate_der,certificate_chain_der,
 		subject,dns_names,ip_addresses,email_addresses,purpose,owner_principal_id,status,not_before,not_after,
-		revoked_at,revocation_reason,COALESCE(supersedes_certificate_id,''),created_at FROM horus_certificates
+		revoked_at,revocation_reason,COALESCE(supersedes_certificate_id,''),created_at,provenance,COALESCE(acme_account_id,'') FROM horus_certificates
 		WHERE organization_id=$1 AND project_id=$2 ORDER BY created_at DESC,certificate_id LIMIT 1000`, org, project)
 	if err != nil {
 		return nil, ErrUnavailable
@@ -615,7 +617,7 @@ func (s *Service) ListCertificates(ctx context.Context, org, project, principal 
 		var der, dns, ips, emails []byte
 		var chain [][]byte
 		var reason *int
-		if err := rows.Scan(&c.ID, &c.OrganizationID, &c.ProjectID, &c.CAID, &c.SerialNumber, &der, &chain, &c.Subject, &dns, &ips, &emails, &c.Purpose, &c.OwnerPrincipal, &c.Status, &c.NotBefore, &c.NotAfter, &c.RevokedAt, &reason, &c.SupersedesID, &c.CreatedAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.OrganizationID, &c.ProjectID, &c.CAID, &c.SerialNumber, &der, &chain, &c.Subject, &dns, &ips, &emails, &c.Purpose, &c.OwnerPrincipal, &c.Status, &c.NotBefore, &c.NotAfter, &c.RevokedAt, &reason, &c.SupersedesID, &c.CreatedAt, &c.Provenance, &c.ACMEAccountID); err != nil {
 			return nil, ErrUnavailable
 		}
 		c.CertificatePEM = encodeCertPEM(der)
@@ -897,8 +899,8 @@ func (s *Service) loadCertificate(ctx context.Context, org, project, id string) 
 	var chain [][]byte
 	var dns, ips, emails []byte
 	err := s.pool.QueryRow(ctx, `SELECT certificate_id,organization_id,project_id,ca_id,serial_number,certificate_der,certificate_chain_der,subject,dns_names,
-		ip_addresses,email_addresses,purpose,owner_principal_id,status,not_before,not_after,COALESCE(supersedes_certificate_id,''),created_at
-		FROM horus_certificates WHERE certificate_id=$1 AND organization_id=$2 AND project_id=$3`, id, org, project).Scan(&c.ID, &c.OrganizationID, &c.ProjectID, &c.CAID, &c.SerialNumber, &der, &chain, &c.Subject, &dns, &ips, &emails, &c.Purpose, &c.OwnerPrincipal, &c.Status, &c.NotBefore, &c.NotAfter, &c.SupersedesID, &c.CreatedAt)
+		ip_addresses,email_addresses,purpose,owner_principal_id,status,not_before,not_after,COALESCE(supersedes_certificate_id,''),created_at,provenance,COALESCE(acme_account_id,'')
+		FROM horus_certificates WHERE certificate_id=$1 AND organization_id=$2 AND project_id=$3`, id, org, project).Scan(&c.ID, &c.OrganizationID, &c.ProjectID, &c.CAID, &c.SerialNumber, &der, &chain, &c.Subject, &dns, &ips, &emails, &c.Purpose, &c.OwnerPrincipal, &c.Status, &c.NotBefore, &c.NotAfter, &c.SupersedesID, &c.CreatedAt, &c.Provenance, &c.ACMEAccountID)
 	if err != nil {
 		return c, err
 	}
@@ -958,7 +960,7 @@ func (s *Service) persistCertificate(ctx context.Context, ca caRecord, cert *x50
 	if err := tx.Commit(ctx); err != nil {
 		return Certificate{}, ErrUnavailable
 	}
-	return Certificate{ID: id, OrganizationID: ca.OrganizationID, ProjectID: ca.ProjectID, CAID: ca.ID, SerialNumber: hex.EncodeToString(cert.SerialNumber.Bytes()), CertificatePEM: encodeCertPEM(der), CertificateChainPEM: encodeCertificateChain(chainDER), Subject: subject, DNSNames: cert.DNSNames, IPAddresses: ips, EmailAddresses: cert.EmailAddresses, Purpose: purpose, OwnerPrincipal: actor.PrincipalID, Status: "active", NotBefore: cert.NotBefore, NotAfter: cert.NotAfter, SupersedesID: supersedes, CreatedAt: created}, nil
+	return Certificate{ID: id, OrganizationID: ca.OrganizationID, ProjectID: ca.ProjectID, CAID: ca.ID, SerialNumber: hex.EncodeToString(cert.SerialNumber.Bytes()), CertificatePEM: encodeCertPEM(der), CertificateChainPEM: encodeCertificateChain(chainDER), Subject: subject, DNSNames: cert.DNSNames, IPAddresses: ips, EmailAddresses: cert.EmailAddresses, Purpose: purpose, OwnerPrincipal: actor.PrincipalID, Status: "active", NotBefore: cert.NotBefore, NotAfter: cert.NotAfter, SupersedesID: supersedes, Provenance: provenance, ACMEAccountID: acmeAccountID, CreatedAt: created}, nil
 }
 
 func (s *Service) authorize(ctx context.Context, principal, org, project string, action authorization.Action) (bool, error) {

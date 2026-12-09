@@ -1,4 +1,4 @@
-# HORUS PKI operations
+# HORUS — PKI & Certificate Management Operations
 
 HORUS manages CA policy, public certificates and their lifecycle. ANUBIS performs private-key operations. PostgreSQL stores public certificate material and opaque ANUBIS key references; it does not store plaintext CA keys.
 
@@ -11,7 +11,7 @@ HORUS manages CA policy, public certificates and their lifecycle. ANUBIS perform
 - External CA public-certificate import. HORUS does not yet call external CA signing APIs.
 - Kubernetes Operator issuance and renewal into namespaced TLS Secrets.
 
-HSM-backed keys, offline-root ceremonies, additional DNS integrations, arbitrary ACME directories and dashboard certificate workflows are not implemented. See [ADR-0015](../decisions/0015-horus-pki.md) for rollout decisions.
+HSM-backed keys, offline-root ceremonies, additional DNS integrations and arbitrary ACME directories are not implemented. CA and certificate workflows are available in the HORUS dashboard. See [the dashboard guide](horus-dashboard.md) and [ADR-0015](../decisions/0015-horus-pki.md) for scope and rollout decisions.
 
 ## Deployment
 

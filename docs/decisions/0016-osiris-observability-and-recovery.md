@@ -1,13 +1,13 @@
-# ADR-0016: OSIRIS observability and recovery
+# ADR-0016: OSIRIS — Observability, Backup & Disaster Recovery
 
-- **Status:** Product scope approved by owner on 2026-12-06; recovery contract proposed
+- **Status:** Product scope approved by owner on 2026-12-06; first recovery implementation accepted
 - **Date:** 2026-12-06
 
 ## Context
 
 OSIRIS owns Rivergate platform observability and recovery. Its observability capability includes metrics, logs, traces, health dashboards and alerts for Rivergate's API, worker, ANUBIS and HORUS services. Its recovery capability covers backup, disaster recovery, restoration and key recovery for Rivergate's own state. OSIRIS does not monitor customer applications or replace ANUBIS's durable secret-access audit chain.
 
-The current OSIRIS observability dashboard and Prometheus/OpenTelemetry exporters are implemented. Backup automation, a recovery catalog, guided restoration and key recovery workflows are not. A PostgreSQL backup without the corresponding external root-key versions and audit signing keys is not a recoverable Rivergate backup.
+The OSIRIS dashboard and Prometheus/OpenTelemetry exporters are implemented. The first recovery increment adds encrypted local-filesystem PostgreSQL/configuration backups, a durable catalog and job queue, manifest/file integrity checks, retention, and an isolated restore exercise. Root-key and audit signing-key material remains out of band. A PostgreSQL backup without the corresponding external root-key versions and audit signing keys is not a recoverable Rivergate backup.
 
 ## Proposed recovery contract
 
@@ -27,15 +27,14 @@ The current OSIRIS observability dashboard and Prometheus/OpenTelemetry exporter
 - Logs and telemetry contain no backup credentials, secret values, plaintext keys or raw private-key material.
 - Recovery documentation states that loss of required key material can make ciphertext permanently unrecoverable.
 
-## Open decisions before implementation
+## Version 1 decisions and remaining deployment work
 
-- Supported PostgreSQL backup mechanisms and object-storage providers, including whether Rivergate orchestrates backups or integrates with operator-managed tooling.
-- Manifest format, integrity/signature scheme, encryption envelope and compatibility across application/schema versions.
-- Backup retention, immutability, geographic scope, RPO/RTO targets and customer/operator responsibilities.
-- Root-key and audit-signing-key recovery ceremonies, quorum/access policy and evidence of recoverability without exposing key bytes to Rivergate.
-- Restore authorization, approval, traffic cutover, rollback and failure behavior.
-- Which backup freshness and restore events are retained as durable audit records and which alert delivery paths are supported.
+- The first supported PostgreSQL mechanism is `pg_dump` custom format with chunked AES-256-GCM encryption; the first storage adapter is a permission-checked local persistent directory. Operators must replicate encrypted files and authenticated manifests to a separate failure domain.
+- A 32-byte backup key is independently configured as a protected file. One configured key is supported per deployment; retain old key files until all backups encrypted under their fingerprints expire.
+- Scheduled backup cadence and retention are deployment settings. Operators still define RPO/RTO, geography, storage immutability, and custody/quorum responsibilities.
+- Restore exercises require a separate empty `rivergate_restore_*` database and verify schema, sample key unwrap, secret-envelope authentication, audit chains and checkpoints. Production restore and traffic cutover remain explicit external operator actions.
+- Backup request and worker completion events are appended to the Rivergate system audit chain. Dashboard freshness/failure alerts are available; notification delivery remains a Prometheus/Alertmanager integration.
 
 ## Consequences
 
-OSIRIS observability is the renamed, existing platform telemetry capability. Backup and recovery become part of the same product module, but the automated workflows remain planned until the open storage, custody, retention and restore contracts are resolved and implemented. The existing [disaster recovery architecture](../architecture/disaster-recovery.md) describes current operator recovery requirements.
+OSIRIS provides both live platform telemetry and the first configured backup/restore workflows. Its recovery point is not declared recoverable until required external key custody is available and an isolated restore exercise passes. The [disaster recovery architecture](../architecture/disaster-recovery.md) and [operations guide](../operations/osiris-recovery.md) describe the implementation boundary and operator requirements.

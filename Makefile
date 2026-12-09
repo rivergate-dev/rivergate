@@ -70,7 +70,7 @@ lint:
 	cd dashboard && npm run lint
 
 build:
-	go build ./cmd/api ./cmd/worker ./cmd/migrate ./cmd/audit-keygen ./cmd/root-keygen ./cmd/root-key-rotate ./cmd/bootstrap-admin ./cmd/recovery-admin
+	go build ./cmd/api ./cmd/worker ./cmd/migrate ./cmd/osiris-restore ./cmd/audit-keygen ./cmd/root-keygen ./cmd/root-key-rotate ./cmd/bootstrap-admin ./cmd/recovery-admin
 	cd dashboard && npm run build
 
 clean:

@@ -16,11 +16,12 @@ tags:
   - name: Organizations
   - name: Projects
   - name: Environments
-  - name: Secrets
-  - name: KMS
-  - name: Dynamic Credentials
-  - name: HORUS Certificates
-  - name: Observability
+  - name: ANUBIS Secrets
+  - name: ANUBIS KMS
+  - name: ANUBIS Dynamic Credentials
+  - name: HORUS PKI
+  - name: OSIRIS Observability
+  - name: OSIRIS Recovery
 security:
   - BearerToken: []
   - BrowserSession: []
@@ -42,7 +43,7 @@ paths:
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/system/observability:
     get:
-      tags: [Observability]
+      tags: [OSIRIS Observability]
       operationId: getSystemObservabilityOverview
       security:
         - BrowserSession: []
@@ -54,6 +55,73 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ObservabilityOverview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/system/osiris/recovery/:
+    get:
+      tags: [OSIRIS Recovery]
+      operationId: getOSIRISRecoveryStatus
+      security: [{ BrowserSession: [] }]
+      summary: Read encrypted backup and recovery status
+      description: System-admin only. Reports key references and fingerprints, never key bytes.
+      responses:
+        '200': { description: Recovery configuration and status, content: { application/json: { schema: { $ref: '#/components/schemas/OSIRISRecoveryStatus' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/system/osiris/recovery/backups:
+    get:
+      tags: [OSIRIS Recovery]
+      operationId: listOSIRISBackups
+      security: [{ BrowserSession: [] }]
+      summary: List encrypted recovery points
+      responses:
+        '200': { description: Recovery catalog, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: '#/components/schemas/OSIRISBackup' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [OSIRIS Recovery]
+      operationId: createOSIRISBackup
+      security: [{ BrowserSession: [] }]
+      parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
+      summary: Queue an encrypted PostgreSQL and configuration backup
+      responses:
+        '202': { $ref: '#/components/responses/Created' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/system/osiris/recovery/jobs:
+    get:
+      tags: [OSIRIS Recovery]
+      operationId: listOSIRISRecoveryJobs
+      security: [{ BrowserSession: [] }]
+      summary: List backup, verification and restore-test jobs
+      responses:
+        '200': { description: Recent recovery jobs }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/system/osiris/recovery/backups/{backup}/verify:
+    post:
+      tags: [OSIRIS Recovery]
+      operationId: verifyOSIRISBackup
+      security: [{ BrowserSession: [] }]
+      parameters:
+        - { name: backup, in: path, required: true, schema: { type: string, pattern: '^[a-f0-9]{32}$' } }
+        - { $ref: '#/components/parameters/CSRFToken' }
+      summary: Queue manifest, encryption and PostgreSQL archive verification
+      responses:
+        '202': { $ref: '#/components/responses/Created' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/system/osiris/recovery/backups/{backup}/restore-tests:
+    post:
+      tags: [OSIRIS Recovery]
+      operationId: runOSIRISRestoreExercise
+      security: [{ BrowserSession: [] }]
+      parameters:
+        - { name: backup, in: path, required: true, schema: { type: string, pattern: '^[a-f0-9]{32}$' } }
+        - { $ref: '#/components/parameters/CSRFToken' }
+      summary: Restore into the configured empty isolated recovery database and verify it
+      responses:
+        '202': { $ref: '#/components/responses/Created' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
   /openapi.yaml:
@@ -707,7 +775,7 @@ paths:
       - { $ref: '#/components/parameters/Organization' }
       - { $ref: '#/components/parameters/Project' }
     get:
-      tags: [KMS]
+      tags: [ANUBIS KMS]
       operationId: listKMSKeys
       summary: List project KMS key metadata
       description: Requires project metadata access. Key material and wrapped key bytes are never returned.
@@ -716,7 +784,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/Unavailable' }
     post:
-      tags: [KMS]
+      tags: [ANUBIS KMS]
       operationId: createKMSKey
       summary: Create a customer managed AES-256-GCM key
       description: Requires project key-management permission. The generated key is wrapped by the project's active key before PostgreSQL storage.
@@ -741,7 +809,7 @@ paths:
         required: true
         schema: { type: string }
     put:
-      tags: [KMS]
+      tags: [ANUBIS KMS]
       operationId: setKMSKeyStatus
       summary: Enable or disable a KMS key
       description: Disabling prevents new encryption and decryption operations. Requires project key-management permission.
@@ -758,7 +826,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/Unavailable' }
     delete:
-      tags: [KMS]
+      tags: [ANUBIS KMS]
       operationId: destroyKMSKey
       summary: Destroy a disabled KMS key and all its versions
       description: Irreversibly clears all wrapped key material while retaining audited tombstone metadata. Disable the key first. Requires project key-management permission.
@@ -778,7 +846,7 @@ paths:
         required: true
         schema: { type: string }
     post:
-      tags: [KMS]
+      tags: [ANUBIS KMS]
       operationId: rotateKMSKey
       summary: Create and activate a new key version
       description: The previous version remains available for decrypting existing ciphertext. Requires project key-management permission.
@@ -798,7 +866,7 @@ paths:
         required: true
         schema: { type: string }
     post:
-      tags: [KMS]
+      tags: [ANUBIS KMS]
       operationId: encryptWithKMSKey
       summary: Encrypt data using the active KMS key version
       description: Requires project key-use permission. Plaintext is accepted only in the request body; returned envelope includes the authenticated encryption context.
@@ -823,7 +891,7 @@ paths:
         required: true
         schema: { type: string }
     post:
-      tags: [KMS]
+      tags: [ANUBIS KMS]
       operationId: decryptWithKMSKey
       summary: Decrypt data using a retained or active key version
       description: Requires project key-use permission. Plaintext is returned only after the durable audit event commits.
@@ -852,7 +920,7 @@ paths:
         required: true
         schema: { type: string }
     post:
-      tags: [KMS]
+      tags: [ANUBIS KMS]
       operationId: generateKMSDataKey
       summary: Generate a DEK and return plaintext and wrapped copies
       description: Requires project key-use permission. The plaintext key is returned once; Rivergate does not persist it.
@@ -871,7 +939,7 @@ paths:
         required: true
         schema: { type: string }
     post:
-      tags: [KMS]
+      tags: [ANUBIS KMS]
       operationId: unwrapKMSDataKey
       summary: Unwrap a previously generated DEK
       description: Requires project key-use permission and returns plaintext only after the durable audit event commits.
@@ -898,7 +966,7 @@ paths:
       - { $ref: '#/components/parameters/Organization' }
       - { $ref: '#/components/parameters/Project' }
     get:
-      tags: [Dynamic Credentials]
+      tags: [ANUBIS Dynamic Credentials]
       operationId: listDynamicCredentialProviders
       summary: List dynamic credential providers
       description: Requires project metadata access. Provider credentials are never returned.
@@ -907,7 +975,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/Unavailable' }
     post:
-      tags: [Dynamic Credentials]
+      tags: [ANUBIS Dynamic Credentials]
       operationId: registerDynamicCredentialProvider
       summary: Register a dynamic credential target
       description: Requires project key-management permission. Provider configuration is organization-KEK-wrapped and encrypted at rest. PostgreSQL targets are checked for verified TLS, safe parameter logging, and installed provider functions. Redis targets use ACL users restricted to a key prefix and command allowlist; lease expiry and revocation require the Rivergate worker.
@@ -953,7 +1021,7 @@ paths:
         required: true
         schema: { type: string }
     post:
-      tags: [Dynamic Credentials]
+      tags: [ANUBIS Dynamic Credentials]
       operationId: issueDynamicCredential
       summary: Issue a dynamic credential with a time-limited lease
       description: Requires secret-write permission. The generated password is returned once and never stored by Rivergate. Default duration is 3600 seconds and the hard maximum is 86400 seconds. PostgreSQL login expiry is followed by asynchronous role revocation and session termination. Redis ACL users are revoked asynchronously by the worker.
@@ -980,7 +1048,7 @@ paths:
         required: true
         schema: { type: string }
     get:
-      tags: [Dynamic Credentials]
+      tags: [ANUBIS Dynamic Credentials]
       operationId: getDynamicCredentialLease
       summary: Read lease metadata
       responses:
@@ -993,7 +1061,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/Unavailable' }
     delete:
-      tags: [Dynamic Credentials]
+      tags: [ANUBIS Dynamic Credentials]
       operationId: revokeDynamicCredential
       summary: Revoke a lease immediately
       parameters:
@@ -1018,7 +1086,7 @@ paths:
         required: true
         schema: { type: string }
     post:
-      tags: [Dynamic Credentials]
+      tags: [ANUBIS Dynamic Credentials]
       operationId: renewDynamicCredential
       summary: Rotate the password and extend an active lease
       description: Requires secret-write permission from the lease owner. The replacement password is returned once and is never stored by Rivergate.
@@ -1042,14 +1110,14 @@ paths:
       - { $ref: '#/components/parameters/Organization' }
       - { $ref: '#/components/parameters/Project' }
     get:
-      tags: [HORUS Certificates]
+      tags: [HORUS PKI]
       operationId: listCertificateAuthorities
       responses:
         '200': { $ref: '#/components/responses/Items' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/Unavailable' }
     post:
-      tags: [HORUS Certificates]
+      tags: [HORUS PKI]
       operationId: createRootCertificateAuthority
       parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
       requestBody: { $ref: '#/components/requestBodies/HORUSCAInput' }
@@ -1064,7 +1132,7 @@ paths:
       - { $ref: '#/components/parameters/Organization' }
       - { $ref: '#/components/parameters/Project' }
     post:
-      tags: [HORUS Certificates]
+      tags: [HORUS PKI]
       operationId: importExternalCertificateAuthority
       parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
       requestBody:
@@ -1083,7 +1151,7 @@ paths:
       - { $ref: '#/components/parameters/Project' }
       - { name: ca, in: path, required: true, schema: { type: string } }
     post:
-      tags: [HORUS Certificates]
+      tags: [HORUS PKI]
       operationId: createIntermediateCertificateAuthority
       parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
       requestBody: { $ref: '#/components/requestBodies/HORUSCAInput' }
@@ -1100,7 +1168,7 @@ paths:
       - { $ref: '#/components/parameters/Project' }
       - { name: ca, in: path, required: true, schema: { type: string } }
     put:
-      tags: [HORUS Certificates]
+      tags: [HORUS PKI]
       operationId: setCertificateAuthorityStatus
       parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
       requestBody:
@@ -1121,7 +1189,7 @@ paths:
       - { $ref: '#/components/parameters/Project' }
       - { name: ca, in: path, required: true, schema: { type: string } }
     post:
-      tags: [HORUS Certificates]
+      tags: [HORUS PKI]
       operationId: destroyCertificateAuthorityKey
       parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
       responses:
@@ -1135,7 +1203,7 @@ paths:
       - { $ref: '#/components/parameters/Organization' }
       - { $ref: '#/components/parameters/Project' }
     get:
-      tags: [HORUS Certificates]
+      tags: [HORUS PKI]
       operationId: listCertificates
       responses:
         '200': { $ref: '#/components/responses/Items' }
@@ -1147,7 +1215,7 @@ paths:
       - { $ref: '#/components/parameters/Project' }
       - { name: certificate, in: path, required: true, schema: { type: string } }
     get:
-      tags: [HORUS Certificates]
+      tags: [HORUS PKI]
       operationId: getCertificate
       responses:
         '200': { description: Public X.509 certificate and lifecycle metadata }
@@ -1160,7 +1228,7 @@ paths:
       - { $ref: '#/components/parameters/Project' }
       - { name: ca, in: path, required: true, schema: { type: string } }
     post:
-      tags: [HORUS Certificates]
+      tags: [HORUS PKI]
       operationId: issueCertificate
       description: Workload identities may call this operation with certificate.issue permission; CA private keys are never returned.
       parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
@@ -1181,14 +1249,14 @@ paths:
       - { $ref: '#/components/parameters/Organization' }
       - { $ref: '#/components/parameters/Project' }
     get:
-      tags: [HORUS Certificates]
+      tags: [HORUS PKI]
       operationId: listACMEAccounts
       responses:
         '200': { $ref: '#/components/responses/Items' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/Unavailable' }
     post:
-      tags: [HORUS Certificates]
+      tags: [HORUS PKI]
       operationId: createACMEAccount
       parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
       requestBody:
@@ -1206,7 +1274,7 @@ paths:
       - { $ref: '#/components/parameters/Organization' }
       - { $ref: '#/components/parameters/Project' }
     get:
-      tags: [HORUS Certificates]
+      tags: [HORUS PKI]
       operationId: listDNSProviders
       responses:
         '200': { $ref: '#/components/responses/Items' }
@@ -1217,7 +1285,7 @@ paths:
       - { $ref: '#/components/parameters/Organization' }
       - { $ref: '#/components/parameters/Project' }
     post:
-      tags: [HORUS Certificates]
+      tags: [HORUS PKI]
       operationId: configureCloudflareDNSProvider
       parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
       requestBody:
@@ -1237,7 +1305,7 @@ paths:
       - { name: account, in: path, required: true, schema: { type: string, pattern: '^[a-f0-9]{32}$' } }
       - { name: provider, in: path, required: true, schema: { type: string, pattern: '^[a-f0-9]{32}$' } }
     post:
-      tags: [HORUS Certificates]
+      tags: [HORUS PKI]
       operationId: issueACMECertificate
       description: DNS-01 issuance is currently supported through Cloudflare; its API token remains an ANUBIS secret.
       parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
@@ -1256,7 +1324,7 @@ paths:
       - { name: provider, in: path, required: true, schema: { type: string, pattern: '^[a-f0-9]{32}$' } }
       - { name: certificate, in: path, required: true, schema: { type: string, pattern: '^[a-f0-9]{32}$' } }
     post:
-      tags: [HORUS Certificates]
+      tags: [HORUS PKI]
       operationId: renewACMECertificate
       parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
       requestBody: { $ref: '#/components/requestBodies/HORUSIssueInput' }
@@ -1273,7 +1341,7 @@ paths:
       - { $ref: '#/components/parameters/Project' }
       - { name: certificate, in: path, required: true, schema: { type: string } }
     post:
-      tags: [HORUS Certificates]
+      tags: [HORUS PKI]
       operationId: renewCertificate
       parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
       requestBody: { $ref: '#/components/requestBodies/HORUSIssueInput' }
@@ -1290,7 +1358,7 @@ paths:
       - { $ref: '#/components/parameters/Project' }
       - { name: certificate, in: path, required: true, schema: { type: string } }
     post:
-      tags: [HORUS Certificates]
+      tags: [HORUS PKI]
       operationId: revokeCertificate
       parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
       requestBody:
@@ -1307,7 +1375,7 @@ paths:
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/public/certificate-authorities/{ca}/certificate:
     get:
-      tags: [HORUS Certificates]
+      tags: [HORUS PKI]
       operationId: getPublicCACertificate
       security: []
       parameters: [{ name: ca, in: path, required: true, schema: { type: string } }]
@@ -1316,7 +1384,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
   /api/v1/public/certificate-authorities/{ca}/crl:
     get:
-      tags: [HORUS Certificates]
+      tags: [HORUS PKI]
       operationId: getCertificateRevocationList
       security: []
       parameters: [{ name: ca, in: path, required: true, schema: { type: string } }]
@@ -1326,7 +1394,7 @@ paths:
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/public/certificate-authorities/{ca}/ocsp:
     post:
-      tags: [HORUS Certificates]
+      tags: [HORUS PKI]
       operationId: checkCertificateOCSPStatus
       security: []
       parameters: [{ name: ca, in: path, required: true, schema: { type: string } }]
@@ -1428,7 +1496,7 @@ paths:
       - { $ref: '#/components/parameters/Project' }
       - { $ref: '#/components/parameters/Environment' }
     get:
-      tags: [Secrets]
+      tags: [ANUBIS Secrets]
       operationId: listSecrets
       parameters:
         - { name: cursor, in: query, schema: { type: string } }
@@ -1436,7 +1504,7 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/Items' }
     post:
-      tags: [Secrets]
+      tags: [ANUBIS Secrets]
       operationId: createSecret
       parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
       requestBody: { $ref: '#/components/requestBodies/SecretInput' }
@@ -1450,13 +1518,13 @@ paths:
       - { $ref: '#/components/parameters/Environment' }
       - { $ref: '#/components/parameters/Secret' }
     get:
-      tags: [Secrets]
+      tags: [ANUBIS Secrets]
       operationId: getSecretMetadata
       responses:
         '200': { $ref: '#/components/responses/Resource' }
         '404': { $ref: '#/components/responses/NotFound' }
     put:
-      tags: [Secrets]
+      tags: [ANUBIS Secrets]
       operationId: updateSecret
       parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
       requestBody: { $ref: '#/components/requestBodies/SecretInput' }
@@ -1464,7 +1532,7 @@ paths:
         '200': { $ref: '#/components/responses/Resource' }
         '403': { $ref: '#/components/responses/Forbidden' }
     delete:
-      tags: [Secrets]
+      tags: [ANUBIS Secrets]
       operationId: deleteSecret
       parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
       responses:
@@ -1477,13 +1545,13 @@ paths:
       - { $ref: '#/components/parameters/Environment' }
       - { $ref: '#/components/parameters/Secret' }
     get:
-      tags: [Secrets]
+      tags: [ANUBIS Secrets]
       operationId: getSecretRotationPolicy
       responses:
         '200': { description: Rotation schedule, content: { application/json: { schema: { $ref: '#/components/schemas/SecretRotationPolicy' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
     put:
-      tags: [Secrets]
+      tags: [ANUBIS Secrets]
       operationId: setSecretRotationPolicy
       parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
       requestBody: { $ref: '#/components/requestBodies/SecretRotationPolicy' }
@@ -1492,7 +1560,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
     delete:
-      tags: [Secrets]
+      tags: [ANUBIS Secrets]
       operationId: deleteSecretRotationPolicy
       parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
       responses:
@@ -1505,7 +1573,7 @@ paths:
       - { $ref: '#/components/parameters/Environment' }
       - { $ref: '#/components/parameters/Secret' }
     get:
-      tags: [Secrets]
+      tags: [ANUBIS Secrets]
       operationId: listSecretRotationRequests
       responses:
         '200':
@@ -1527,7 +1595,7 @@ paths:
       - { $ref: '#/components/parameters/Environment' }
       - { $ref: '#/components/parameters/Secret' }
     get:
-      tags: [Secrets]
+      tags: [ANUBIS Secrets]
       operationId: listSecretVersions
       parameters:
         - { name: before, in: query, schema: { type: integer, minimum: 1 } }
@@ -1545,7 +1613,7 @@ paths:
         required: true
         schema: { type: integer, minimum: 1 }
     get:
-      tags: [Secrets]
+      tags: [ANUBIS Secrets]
       operationId: readSecretVersion
       responses:
         '200':
@@ -1562,7 +1630,7 @@ paths:
       - { $ref: '#/components/parameters/Environment' }
       - { $ref: '#/components/parameters/Secret' }
     get:
-      tags: [Secrets]
+      tags: [ANUBIS Secrets]
       operationId: readCurrentSecretValue
       responses:
         '200':
@@ -1579,7 +1647,7 @@ paths:
       - { $ref: '#/components/parameters/Environment' }
       - { $ref: '#/components/parameters/Secret' }
     post:
-      tags: [Secrets]
+      tags: [ANUBIS Secrets]
       operationId: rollbackSecret
       parameters: [{ $ref: '#/components/parameters/CSRFToken' }]
       requestBody:
@@ -1779,6 +1847,8 @@ components:
         revoked_at: { type: string, format: date-time }
         revocation_reason: { type: integer }
         supersedes_certificate_id: { type: string }
+        provenance: { type: string, enum: [internal, kubernetes, acme, external] }
+        acme_account_id: { type: string }
         created_at: { type: string, format: date-time }
     CreateKMSKeyRequest:
       type: object
@@ -1833,7 +1903,7 @@ components:
         updated_at: { type: string, format: date-time }
     ObservabilityOverview:
       type: object
-      required: [sampled_at, api, components, pools, rotation, worker_telemetry_available, active_alerts]
+      required: [sampled_at, api, components, pools, rotation, horus, worker_telemetry_available, active_alerts]
       properties:
         sampled_at: { type: string, format: date-time }
         api: { $ref: '#/components/schemas/ProcessTelemetry' }
@@ -1842,6 +1912,7 @@ components:
           items: { $ref: '#/components/schemas/ComponentStatus' }
         pools: { $ref: '#/components/schemas/PoolSnapshot' }
         rotation: { $ref: '#/components/schemas/RotationSnapshot' }
+        horus: { $ref: '#/components/schemas/HORUSSnapshot' }
         worker_telemetry_available: { type: boolean }
         worker_telemetry: { $ref: '#/components/schemas/WorkerTelemetry' }
         active_alerts:
@@ -1849,7 +1920,7 @@ components:
           items: { type: string }
     ProcessTelemetry:
       type: object
-      required: [service, started_at, uptime_seconds, requests_since_start, server_errors_since_start, average_request_seconds, otlp_export_configured, otlp_logs_configured, otlp_metrics_configured, otlp_traces_configured, prometheus_scrape_configured]
+      required: [service, started_at, uptime_seconds, requests_since_start, server_errors_since_start, average_request_seconds, otlp_export_configured, otlp_logs_configured, otlp_metrics_configured, otlp_traces_configured, prometheus_scrape_configured, secret_operations_since_start, secret_failures_since_start, key_operations_since_start, key_failures_since_start, horus_operations_since_start, horus_failures_since_start]
       properties:
         service: { type: string, const: rivergate-api }
         started_at: { type: string, format: date-time }
@@ -1862,6 +1933,48 @@ components:
         otlp_metrics_configured: { type: boolean }
         otlp_traces_configured: { type: boolean }
         prometheus_scrape_configured: { type: boolean }
+        secret_operations_since_start: { type: integer, minimum: 0 }
+        secret_failures_since_start: { type: integer, minimum: 0 }
+        key_operations_since_start: { type: integer, minimum: 0 }
+        key_failures_since_start: { type: integer, minimum: 0 }
+        horus_operations_since_start: { type: integer, minimum: 0 }
+        horus_failures_since_start: { type: integer, minimum: 0 }
+    HORUSSnapshot:
+      type: object
+      required: [available, active_authorities, active_certificates, expiring_within_30_days, issued_last_24_hours, renewed_last_24_hours, revoked_last_24_hours]
+      properties:
+        available: { type: boolean }
+        active_authorities: { type: integer, minimum: 0 }
+        active_certificates: { type: integer, minimum: 0 }
+        expiring_within_30_days: { type: integer, minimum: 0 }
+        issued_last_24_hours: { type: integer, minimum: 0 }
+        renewed_last_24_hours: { type: integer, minimum: 0 }
+        revoked_last_24_hours: { type: integer, minimum: 0 }
+    OSIRISRecoveryStatus:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        restore_enabled: { type: boolean }
+        tool_ready: { type: boolean }
+        backup_interval: { type: string }
+        backup_interval_seconds: { type: number, minimum: 0 }
+        retention_count: { type: integer }
+        encryption: { type: string }
+        encryption_key_id: { type: string }
+        required_root_keys: { type: array, items: { type: object, properties: { id: { type: string }, version: { type: integer } } } }
+        latest_backup_at: { type: string, format: date-time }
+        latest_verified_at: { type: string, format: date-time }
+        pending_jobs: { type: integer }
+        recovery_notice: { type: string }
+    OSIRISBackup:
+      type: object
+      properties:
+        id: { type: string }
+        status: { type: string, enum: [ready, missing, corrupt] }
+        manifest: { type: object, additionalProperties: true }
+        encrypted_bytes: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time }
+        verified_at: { type: string, format: date-time }
     PoolSnapshot:
       type: object
       required: [postgres, redis]
@@ -1917,7 +2030,7 @@ components:
       type: object
       required: [kind, runs, failures, worked_batches, average_duration_seconds]
       properties:
-        kind: { type: string, enum: [audit_checkpoint, project_key_rotation, key_hierarchy_rotation, dynamic_credential_expiry, secret_rotation_schedule] }
+        kind: { type: string, enum: [audit_checkpoint, project_key_rotation, key_hierarchy_rotation, dynamic_credential_expiry, secret_rotation_schedule, osiris_recovery] }
         runs: { type: integer, minimum: 0 }
         failures: { type: integer, minimum: 0 }
         worked_batches: { type: integer, minimum: 0 }

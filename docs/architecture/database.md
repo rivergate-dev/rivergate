@@ -1,6 +1,6 @@
 # Database architecture
 
-**Status:** The current schema includes Phase 2–5 tables, project-key rotation jobs in migration `000010`, dynamic provider/lease metadata in `000011`, root/organization key rotation state/jobs in `000012`, per-secret rotation schedules/requests in `000013`, and Kubernetes workload identity trust/mappings/tokens in `000014`. Migration `000008_retire_legacy_bootstrap_token.sql` removes the obsolete one-time OIDC-claim bootstrap table. Migrations `000005_core_secrets.sql` and `000006_secret_access_policies.sql` implement tenant-scoped project, environment, secret, immutable encrypted-version tables, and resource-scoped access policies. Provider-neutral workload trust and cloud identity mappings are planned in ADR-0014.
+**Status:** The current schema includes ANUBIS tenant, secret, key, policy, identity and audit data; dynamic credential metadata; HORUS CA/certificate inventory; and OSIRIS recovery jobs, backup catalog and restore exercises. Migrations `000010`–`000014` add rotation and Kubernetes workload identity state; `000017`–`000020` add ANUBIS KMS/provider features; `000021_horus_pki.sql` adds HORUS; and `000022_osiris_recovery.sql` adds OSIRIS recovery records. Provider-neutral cloud workload identity remains planned in ADR-0014.
 
 ## Principles
 

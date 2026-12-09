@@ -53,34 +53,40 @@ var workerHealthClient = &http.Client{
 // Secret names, tenant identifiers, request bodies, and credentials are never
 // recorded here.
 type Telemetry struct {
-	service         string
-	startedAt       time.Time
-	metricsEnabled  atomic.Bool
-	otlpConfigured  bool
-	registry        *prometheus.Registry
-	requestCount    *prometheus.CounterVec
-	requestTime     *prometheus.HistogramVec
-	activeRequest   prometheus.Gauge
-	dependencyUp    *prometheus.GaugeVec
-	jobFailures     *prometheus.CounterVec
-	databaseOps     *prometheus.CounterVec
-	databaseTime    *prometheus.HistogramVec
-	redisOps        *prometheus.CounterVec
-	redisTime       *prometheus.HistogramVec
-	jobRuns         *prometheus.CounterVec
-	jobDuration     *prometheus.HistogramVec
-	jobWork         *prometheus.CounterVec
-	poolConnections *prometheus.GaugeVec
-	poolStats       *prometheus.GaugeVec
-	rotationStats   *prometheus.GaugeVec
-	postgresPool    *pgxpool.Pool
-	redisPoolStats  redisPoolStatsSource
-	rotationDB      rotationQueryer
-	poolStateMu     sync.RWMutex
-	poolState       PoolSnapshot
-	requestTotal    atomic.Uint64
-	requestErrors   atomic.Uint64
-	durationNanos   atomic.Uint64
+	service          string
+	startedAt        time.Time
+	metricsEnabled   atomic.Bool
+	otlpConfigured   bool
+	registry         *prometheus.Registry
+	requestCount     *prometheus.CounterVec
+	requestTime      *prometheus.HistogramVec
+	activeRequest    prometheus.Gauge
+	dependencyUp     *prometheus.GaugeVec
+	jobFailures      *prometheus.CounterVec
+	databaseOps      *prometheus.CounterVec
+	databaseTime     *prometheus.HistogramVec
+	redisOps         *prometheus.CounterVec
+	redisTime        *prometheus.HistogramVec
+	jobRuns          *prometheus.CounterVec
+	jobDuration      *prometheus.HistogramVec
+	jobWork          *prometheus.CounterVec
+	poolConnections  *prometheus.GaugeVec
+	poolStats        *prometheus.GaugeVec
+	rotationStats    *prometheus.GaugeVec
+	postgresPool     *pgxpool.Pool
+	redisPoolStats   redisPoolStatsSource
+	rotationDB       rotationQueryer
+	poolStateMu      sync.RWMutex
+	poolState        PoolSnapshot
+	requestTotal     atomic.Uint64
+	requestErrors    atomic.Uint64
+	durationNanos    atomic.Uint64
+	secretOperations atomic.Uint64
+	secretFailures   atomic.Uint64
+	keyOperations    atomic.Uint64
+	keyFailures      atomic.Uint64
+	horusOperations  atomic.Uint64
+	horusFailures    atomic.Uint64
 
 	tracer           trace.Tracer
 	meter            metric.Meter
@@ -116,6 +122,22 @@ type Snapshot struct {
 	OTLPMetricsConfigured      bool      `json:"otlp_metrics_configured"`
 	OTLPTracesConfigured       bool      `json:"otlp_traces_configured"`
 	PrometheusScrapeConfigured bool      `json:"prometheus_scrape_configured"`
+	SecretOperationsSinceStart uint64    `json:"secret_operations_since_start"`
+	SecretFailuresSinceStart   uint64    `json:"secret_failures_since_start"`
+	KeyOperationsSinceStart    uint64    `json:"key_operations_since_start"`
+	KeyFailuresSinceStart      uint64    `json:"key_failures_since_start"`
+	HORUSOperationsSinceStart  uint64    `json:"horus_operations_since_start"`
+	HORUSFailuresSinceStart    uint64    `json:"horus_failures_since_start"`
+}
+
+type HORUSSnapshot struct {
+	Available            bool  `json:"available"`
+	ActiveAuthorities    int64 `json:"active_authorities"`
+	ActiveCertificates   int64 `json:"active_certificates"`
+	ExpiringWithin30Days int64 `json:"expiring_within_30_days"`
+	IssuedLast24Hours    int64 `json:"issued_last_24_hours"`
+	RenewedLast24Hours   int64 `json:"renewed_last_24_hours"`
+	RevokedLast24Hours   int64 `json:"revoked_last_24_hours"`
 }
 
 type ComponentStatus struct {
@@ -129,6 +151,7 @@ type Overview struct {
 	Components               []ComponentStatus        `json:"components"`
 	Pools                    PoolSnapshot             `json:"pools"`
 	Rotation                 RotationSnapshot         `json:"rotation"`
+	HORUS                    HORUSSnapshot            `json:"horus"`
 	WorkerTelemetryAvailable bool                     `json:"worker_telemetry_available"`
 	WorkerTelemetry          *WorkerTelemetrySnapshot `json:"worker_telemetry,omitempty"`
 	ActiveAlerts             []string                 `json:"active_alerts"`
@@ -502,6 +525,7 @@ func (t *Telemetry) OverviewHandler(database, redis interface{ Ping(context.Cont
 		components = append(components, checkWorker(ctx, workerHealthURL))
 		workerTelemetry, workerTelemetryOK := checkWorkerTelemetry(ctx, workerHealthURL)
 		rotation := readRotationSnapshot(ctx, database)
+		horus := readHORUSSnapshot(ctx, database)
 		t.SetRotationSnapshot(rotation)
 		t.refreshPoolMetrics()
 		pools := t.PoolSnapshot()
@@ -543,9 +567,14 @@ func (t *Telemetry) OverviewHandler(database, redis interface{ Ping(context.Cont
 				alerts = append(alerts, "dynamic credential lease failures occurred in the last 24 hours")
 			}
 		}
+		if !horus.Available {
+			alerts = append(alerts, "HORUS certificate lifecycle status is unavailable")
+		} else if horus.ExpiringWithin30Days > 0 {
+			alerts = append(alerts, fmt.Sprintf("%d HORUS certificates expire within 30 days", horus.ExpiringWithin30Days))
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, Overview{SampledAt: time.Now().UTC(), API: t.Snapshot(), Components: components,
-			Pools: pools, Rotation: rotation, WorkerTelemetryAvailable: workerTelemetryOK,
+			Pools: pools, Rotation: rotation, HORUS: horus, WorkerTelemetryAvailable: workerTelemetryOK,
 			WorkerTelemetry: workerTelemetry, ActiveAlerts: alerts})
 	}
 }
@@ -633,6 +662,9 @@ func (t *Telemetry) Snapshot() Snapshot {
 		OTLPMetricsConfigured:      t.otlpMetrics,
 		OTLPTracesConfigured:       t.otlpTraces,
 		PrometheusScrapeConfigured: t.metricsEnabled.Load(),
+		SecretOperationsSinceStart: t.secretOperations.Load(), SecretFailuresSinceStart: t.secretFailures.Load(),
+		KeyOperationsSinceStart: t.keyOperations.Load(), KeyFailuresSinceStart: t.keyFailures.Load(),
+		HORUSOperationsSinceStart: t.horusOperations.Load(), HORUSFailuresSinceStart: t.horusFailures.Load(),
 	}
 }
 
@@ -755,6 +787,24 @@ func (t *Telemetry) Middleware(next http.Handler) http.Handler {
 				t.requestErrors.Add(1)
 				span.SetStatus(codes.Error, "server error")
 			}
+			if strings.Contains(route, "/secrets") || strings.Contains(route, "dynamic-credential") {
+				t.secretOperations.Add(1)
+				if statusWriter.status >= http.StatusBadRequest {
+					t.secretFailures.Add(1)
+				}
+			}
+			if strings.Contains(route, "/keys") || strings.Contains(route, "key-rotation") || strings.Contains(route, "/kms") {
+				t.keyOperations.Add(1)
+				if statusWriter.status >= http.StatusBadRequest {
+					t.keyFailures.Add(1)
+				}
+			}
+			if strings.Contains(route, "certificate-authorities") || strings.Contains(route, "/certificates") || strings.Contains(route, "/acme/") {
+				t.horusOperations.Add(1)
+				if statusWriter.status >= http.StatusBadRequest {
+					t.horusFailures.Add(1)
+				}
+			}
 			span.SetName(method + " " + route)
 			span.SetAttributes(attrs...)
 			span.End()
@@ -820,7 +870,7 @@ func boundedMethod(method string) string {
 	}
 }
 
-var allJobKinds = []string{"audit_checkpoint", "project_key_rotation", "key_hierarchy_rotation", "dynamic_credential_expiry", "secret_rotation_schedule"}
+var allJobKinds = []string{"audit_checkpoint", "project_key_rotation", "key_hierarchy_rotation", "dynamic_credential_expiry", "secret_rotation_schedule", "osiris_recovery"}
 
 func validJobKind(kind string) bool {
 	for _, allowed := range allJobKinds {

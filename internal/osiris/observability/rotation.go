@@ -33,6 +33,28 @@ func readRotationSnapshot(ctx context.Context, database any) RotationSnapshot {
 	return snapshot
 }
 
+func readHORUSSnapshot(ctx context.Context, database any) HORUSSnapshot {
+	queryer, ok := database.(rotationQueryer)
+	if !ok || queryer == nil {
+		return HORUSSnapshot{}
+	}
+	var snapshot HORUSSnapshot
+	err := queryer.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM horus_certificate_authorities WHERE status='active'),
+		(SELECT count(*) FROM horus_certificates WHERE status='active' AND not_after>now()),
+		(SELECT count(*) FROM horus_certificates WHERE status='active' AND not_after>now() AND not_after<=now()+interval '30 days'),
+		(SELECT count(*) FROM horus_certificates WHERE created_at>=now()-interval '24 hours'),
+		(SELECT count(*) FROM horus_certificates WHERE created_at>=now()-interval '24 hours' AND supersedes_certificate_id IS NOT NULL),
+		(SELECT count(*) FROM horus_certificates WHERE revoked_at>=now()-interval '24 hours')`).Scan(
+		&snapshot.ActiveAuthorities, &snapshot.ActiveCertificates, &snapshot.ExpiringWithin30Days,
+		&snapshot.IssuedLast24Hours, &snapshot.RenewedLast24Hours, &snapshot.RevokedLast24Hours)
+	if err != nil {
+		return HORUSSnapshot{}
+	}
+	snapshot.Available = true
+	return snapshot
+}
+
 func (t *Telemetry) SetRotationSnapshot(snapshot RotationSnapshot) {
 	available := 0.0
 	if snapshot.Available {

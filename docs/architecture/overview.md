@@ -4,7 +4,7 @@
 
 ## Product shape
 
-Rivergate is a modular Go monolith with a stateless HTTP API and a worker process. Both use the same internal packages and PostgreSQL schema. The React/TypeScript dashboard uses the public API for browser authentication, organization and resource workflows, secret/version operations, access management, key metadata, audit events and live health. The Go CLI and SDK are independent clients of the public versioned API. The worker runs signed audit checkpoints, project and hierarchy key rotation batches, static-secret replacement request scheduling, and dynamic credential expiry/revocation polls. The Kubernetes Operator is the first workload delivery adapter. ADR-0014 defines the ANUBIS workload identity capability planned for SDK, local-agent, Kubernetes, and cloud-hosted applications; cloud and agent adapters are not implemented.
+Rivergate is a modular Go monolith with a stateless HTTP API and a worker process. Both use the same internal packages and PostgreSQL schema. The React/TypeScript dashboard uses the public API for browser authentication, organization and resource workflows, ANUBIS secret/key operations, HORUS certificate lifecycle, OSIRIS live health and recovery, access management and audit events. The Go CLI and SDK are independent clients of the public versioned API. The worker runs signed audit checkpoints, key rotation batches, static-secret replacement request scheduling, dynamic credential expiry/revocation polls and OSIRIS backup/recovery jobs. The Kubernetes Operator is the workload delivery adapter. Kubernetes machine identities are implemented; cloud workload-identity and local-agent adapters in ADR-0014 remain planned.
 
 PostgreSQL is the durable source of truth for tenant and identity metadata, encrypted secret versions, wrapped data keys, rotation job/schedule state, dynamic provider/lease state, and audit events. Redis currently supports dependency health and short-lived OIDC flow state; it does not deliver background jobs. Rotation and lease-expiry workers poll PostgreSQL directly; a general outbox and Redis Streams dispatcher remain later capabilities. Root key material is held by the configured key provider, never in PostgreSQL or Redis; provider connection configuration is encrypted with a DEK wrapped by the organization's KEK.
 
@@ -24,7 +24,7 @@ flowchart LR
   CRYPTO --> LOCAL[Local key provider]
 ```
 
-The Kubernetes Operator is a separately deployed API client for authorized secret delivery and HORUS certificate issuance/renewal. General Redis Streams delivery remains out of scope. OSIRIS provides OpenTelemetry HTTP, PostgreSQL, Redis and worker rotation instrumentation, Prometheus scraping, optional OTLP logs/metrics/traces and a native health/alert view. HORUS-specific telemetry, historical storage, notifications and Operator reconciliation telemetry remain future work. Backup automation, restore workflows and key recovery are planned under OSIRIS; see [disaster recovery architecture](disaster-recovery.md).
+The Kubernetes Operator is a separately deployed API client for authorized secret delivery and HORUS certificate issuance/renewal. General Redis Streams delivery remains out of scope. OSIRIS provides OpenTelemetry HTTP, PostgreSQL, Redis, worker, ANUBIS and HORUS instrumentation, Prometheus scraping, optional OTLP logs/metrics/traces, a native health/alert view, encrypted PostgreSQL/configuration backups, recovery catalog, integrity verification, isolated restore exercises and offline restore tooling. Historical telemetry, notification delivery, cross-failure-domain replication and Operator reconciliation telemetry remain deployment integrations or later work; see [disaster recovery architecture](disaster-recovery.md).
 
 ### ANUBIS workload identity direction
 
@@ -60,8 +60,8 @@ Internal key management protects Rivergate-stored secret data. Customer-facing K
 | `anubis/encryption` | AEAD, envelope format, AAD encoding, crypto metadata validation | HTTP, SQL or tenant policy |
 | `anubis/kms` and `anubis/kms/keyprovider` | key metadata and hierarchy service, resumable project/org/root rewrap, local root-key custody and wrap/unwrap adapter | secret API transport, key retirement, plaintext root-key persistence in PostgreSQL or Redis |
 | `anubis/dynamic` | PostgreSQL credential provider contract, encrypted provider configuration, durable lease lifecycle and expiry/revoke worker | general KMS API, additional providers, raw credentials at rest |
-| `horus` (planned) | CA hierarchy, certificate policy/lifecycle, issuer inventory and signing-provider adapters | raw signing-key export; issuance before custody/revocation/recovery design |
-| `osiris/observability` | Rivergate platform metrics, logs, traces, health and alert views; backup orchestration, recovery catalog, restore verification and key recovery are planned | customer application monitoring, ANUBIS access-audit ownership, unsafe key export or declaring backups recoverable without restore verification |
+| `horus` | CA hierarchy, certificate policy/lifecycle, issuer inventory, ACME DNS-01 and protected signing integration | raw signing-key export, external CA signing protocols and HSM-backed CA keys |
+| `osiris` | Rivergate platform metrics, logs, traces, health and alert views; encrypted backup orchestration, recovery catalog and restore verification | customer application monitoring, ANUBIS access-audit ownership, unsafe key export or declaring backups recoverable without restore verification |
 | `platform/audit` | durable security events and integrity proofs | operational logs as audit source |
 | `platform` | config, PostgreSQL/Redis clients, migrations, HTTP middleware and health | domain policy decisions |
 | `internal/server`, `internal/worker` | API composition and process lifecycle; worker health, checkpoints, key rewraps, lease expiry, and scheduled replacement requests | domain rules or a claim of job processing |
@@ -127,7 +127,7 @@ cmd/{api,worker,migrate,bootstrap-admin,recovery-admin,root-keygen,root-key-rota
 internal/platform/{auth,authorization,tenancy,audit,database,cache,config,httpx,logging,migrations}/
 internal/anubis/{secrets,encryption,kms/keyprovider,dynamic}/
 internal/osiris/observability/
-internal/horus/ (planned)
+internal/horus/
 internal/{server,worker}/
 internal/platform/migrations/sql/
 api/openapi.yaml
@@ -154,8 +154,8 @@ Keep the backend as one Go module and one modular monolith. The package paths se
 | 7 Kubernetes Operator | Kubebuilder, CRDs, secure auth, authorized synchronization, reconciliation/status and Helm | unit/integration, envtest/Kind, upgrade and failure/recovery tests |
 | 8 OSIRIS observability | OpenTelemetry, metrics/logs/traces, health, alerts and scoped integrations | real signals without sensitive/high-cardinality labels; separate from audit |
 | 9 ANUBIS workload identity | Provider-neutral machine identity and secret delivery through SDK, local agent and Kubernetes Operator; AWS first, then GCP and Azure | provider-specific proof validation, machine mapping, scoped authorization, SDK refresh and local delivery contracts |
-| 10 HORUS PKI | ANUBIS-protected software CA keys, issuance policy, certificate lifecycle, CRL/OCSP, Let's Encrypt Cloudflare DNS-01 and Kubernetes automation | HSM/external CA signing, additional ACME/DNS providers, dashboard workflows, live egress/revocation and recovery exercises |
-| 11 OSIRIS backup and disaster recovery | Backup orchestration, recovery catalog, restoration and key recovery | isolated restore verification, key custody, retention, authorization, RPO/RTO and recovery runbooks |
+| 10 HORUS PKI | ANUBIS-protected software CA keys, issuance policy, certificate lifecycle, CRL/OCSP, Let's Encrypt Cloudflare DNS-01, dashboard and Kubernetes automation | HSM/external CA signing, additional ACME/DNS providers, live egress/revocation and recovery exercises |
+| 11 OSIRIS backup and disaster recovery | Encrypted PostgreSQL/configuration backups, recovery catalog, verification, isolated restore exercise and offline restore command | cross-failure-domain replication, protected key custody, production cutover, RPO/RTO validation and recovery runbooks |
 | Final hardening and release | Compose/external dependencies, Helm, HA/scaling, performance/security review, upgrade/rollback, backup/restore and release automation | tested operational and recovery procedures plus release evidence |
 
 ## Open decisions

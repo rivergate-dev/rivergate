@@ -2,7 +2,7 @@
 
 **Status:** Phase 8 implementation is in place. The developer reported automated tests, integration tests, lint, build and Compose configuration validation passing on 2026-12-04; local operational smoke remains pending. OSIRIS is the operational telemetry surface inside the Rivergate product. It is not a replacement for the durable security audit store.
 
-OSIRIS reports operational signals about Rivergate's own API, worker and shipped modules, including ANUBIS. It is not a general-purpose monitoring product for customer applications. Add HORUS service health and bounded module metrics as HORUS is implemented. OSIRIS telemetry remains separate from ANUBIS's durable access audit. Backup, disaster recovery and key recovery are also OSIRIS responsibilities; their architecture and implementation status are documented in [disaster recovery](disaster-recovery.md) and [ADR-0016](../decisions/0016-osiris-observability-and-recovery.md).
+OSIRIS reports operational signals about Rivergate's own API, worker and shipped modules, including ANUBIS and HORUS. It is not a general-purpose monitoring product for customer applications. OSIRIS telemetry remains separate from ANUBIS's durable access audit. Encrypted PostgreSQL backups, an authenticated recovery catalog, verification and isolated restore exercises are available when configured; see [disaster recovery](disaster-recovery.md) and [OSIRIS recovery operations](../operations/osiris-recovery.md).
 
 ## Signals and integrations
 
@@ -14,7 +14,7 @@ The API and worker provide three export paths:
 
 Prometheus-compatible scrapers and OTLP/HTTP collectors are the supported external integration interfaces. Scrape and alert-rule examples live in `../../../rivergate-deployment/deployments/observability`. Prometheus evaluates the supplied rules; notification delivery requires separately configured Alertmanager. Backends can consume the scrape or OTLP interfaces; Rivergate does not bundle Grafana, a collector, or a third-party dashboard. The native OSIRIS page is available to system administrators and reports current health and actual process/database measurements.
 
-The API creates 10% sampled root traces without honoring caller-supplied sampling flags or trace context. PostgreSQL and Redis operations become child spans when they run inside a sampled request. Worker database operations are independently sampled. No request bodies, bind values, Redis keys, secret paths or credentials are added to spans.
+The API creates 10% sampled root traces without honoring caller-supplied sampling flags or trace context. PostgreSQL and Redis operations become child spans when they run inside a sampled request. Worker database operations are independently sampled. HORUS issuance, renewal, revocation, active certificates and expiry within 30 days are reported as aggregate module signals. No request bodies, bind values, Redis keys, secret paths or credentials are added to spans.
 
 ## Measurements
 
@@ -23,6 +23,8 @@ The API creates 10% sampled root traces without honoring caller-supplied samplin
 - Redis: bounded command categories and durations, errors without key/value/argument data, pipeline timing, and live connection pool state, waits and timeouts.
 - Worker: per-batch runs, failures, worked batches and duration for audit checkpoints, project-key rotation, key-hierarchy rotation, dynamic-credential expiry/revocation and scheduled secret replacement requests.
 - Rotation state: aggregate running key-rotation jobs, pending static-secret replacement requests, pending dynamic-credential revocations and failed dynamic leases in the last 24 hours. The query returns no tenant or resource identifiers.
+- HORUS: aggregate active authorities and certificates, certificates expiring within 30 days, and certificates issued, renewed or revoked in the last 24 hours. API request totals and failures are grouped by fixed route templates.
+- Recovery: durable backup/verification/restore-test job and catalog state. Backup telemetry and records include encryption fingerprints and wrapped-key references, never key bytes or secret plaintext.
 - Process/runtime: Go runtime and process collectors, plus uptime and API request totals since process start.
 - Health: liveness and readiness for API and worker, plus current PostgreSQL/Redis availability.
 
@@ -30,7 +32,7 @@ Metric labels use bounded enums, status classes, route templates, dependency nam
 
 ## Alerts and health semantics
 
-OSIRIS currently derives active alerts from real current or process-lifetime state: unavailable dependencies/worker, unconfigured worker health, API 5xx since process start, PostgreSQL pool at 90% capacity, Redis pool wait timeouts, worker job failures since worker start, pending dynamic-credential revocations and dynamic lease failures in the last 24 hours. Prometheus rule examples evaluate API 5xx rate, pool pressure/timeouts, worker failures and pending revocations. These are not durable incident records. Rivergate does not send notifications or retain alert history; configure Alertmanager separately for delivery.
+OSIRIS currently derives active alerts from real current or process-lifetime state: unavailable dependencies/worker, unconfigured worker health, API 5xx since process start, PostgreSQL pool at 90% capacity, Redis pool wait timeouts, worker job failures since worker start, pending dynamic-credential revocations, dynamic lease failures in the last 24 hours, unavailable HORUS lifecycle state and certificates expiring within 30 days. The dashboard also warns on missing/stale backups and failed recovery jobs. Prometheus rule examples evaluate API 5xx rate, pool pressure/timeouts, worker failures and pending revocations. These are not durable incident records. Rivergate does not send notifications or retain general alert history; configure Alertmanager separately for delivery.
 
 - **Liveness:** reports that the process responds.
 - **Readiness:** checks PostgreSQL and Redis availability and updates dependency metrics.

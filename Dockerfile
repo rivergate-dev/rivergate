@@ -9,10 +9,11 @@ COPY internal ./internal
 COPY api ./api
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/rivergate-api ./cmd/api \
  && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/rivergate-worker ./cmd/worker \
- && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/rivergate-migrate ./cmd/migrate
+ && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/rivergate-migrate ./cmd/migrate \
+ && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/rivergate-osiris-restore ./cmd/osiris-restore
 
 FROM alpine:3.24
-RUN apk add --no-cache ca-certificates wget \
+RUN apk add --no-cache ca-certificates wget postgresql18-client \
  && addgroup -S -g 10001 rivergate \
  && adduser -S -D -H -u 10001 -G rivergate rivergate
 WORKDIR /app

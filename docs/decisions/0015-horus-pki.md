@@ -1,4 +1,4 @@
-# ADR-0015: HORUS PKI and certificate lifecycle
+# ADR-0015: HORUS — PKI & Certificate Management
 
 - **Status:** Accepted first-version contract; implementation present, operational review pending
 - **Date:** 2026-12-06

@@ -9,11 +9,12 @@ import (
 	"github.com/rivergate-dev/rivergate/internal/anubis/secrets"
 	"github.com/rivergate-dev/rivergate/internal/horus"
 	"github.com/rivergate-dev/rivergate/internal/osiris/observability"
+	"github.com/rivergate-dev/rivergate/internal/osiris/recovery"
 	"github.com/rivergate-dev/rivergate/internal/platform/auth"
 	"github.com/rivergate-dev/rivergate/internal/platform/httpx"
 )
 
-func NewHandler(logger *slog.Logger, database, redis httpx.Dependency, auth *identity.AuthHandler, secretAPI *secrets.Handler, horusAPI *horus.Handler, telemetry *observability.Telemetry, workerHealthURL string) http.Handler {
+func NewHandler(logger *slog.Logger, database, redis httpx.Dependency, auth *identity.AuthHandler, secretAPI *secrets.Handler, horusAPI *horus.Handler, recoveryAPI *recovery.Handler, telemetry *observability.Telemetry, workerHealthURL string) http.Handler {
 	r := chi.NewRouter()
 	r.Use(httpx.RequestID)
 	if telemetry != nil {
@@ -26,6 +27,9 @@ func NewHandler(logger *slog.Logger, database, redis httpx.Dependency, auth *ide
 		auth.Register(r)
 		if telemetry != nil {
 			r.With(auth.SystemAdminOnly).Get("/api/v1/system/observability", telemetry.OverviewHandler(database, redis, workerHealthURL))
+		}
+		if recoveryAPI != nil {
+			recoveryAPI.Register(r, auth)
 		}
 	}
 	if secretAPI != nil {

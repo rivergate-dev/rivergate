@@ -28,8 +28,8 @@ Type: Inter; 24px page title, 14px section/card title, 13px nav, 12px labels and
 
 ```
 Rivergate        Overview
-Product          ANUBIS · Secrets Engine   Access control   Keys and audit
-Administration   Platform administration   OSIRIS · Observability     (system admins only)
+Product          ANUBIS · Secrets Management & KMS   Access control   Keys and audit   HORUS · PKI & Certificate Management
+Administration   Platform administration   OSIRIS · Observability, Backup & Disaster Recovery   (system admins only)
 ```
 
 Organization picker lives in the top bar and applies to Overview and the Product group. Platform health is pinned to the sidebar foot and polls `/health/ready` every 15s.
@@ -48,12 +48,13 @@ Charts: none yet. OSIRIS exposes only process-lifetime counters, so it uses stat
 
 ## Pages
 
-- **Overview** (redesigned): readiness pill; selected-organization stats (projects, active keys, non-success among latest 6 audit events); recent audit list; create/rename organization. Audit/keys panels degrade to "not available to this identity" on 403.
-- **OSIRIS** (redesigned): alerts first, API stats, two pool cards, rotation/lease stats, dependency list, worker job table, export/privacy note.
-- **Secrets, Access, Keys and audit, Platform admin, Auth pages** (pending): still use the old hardcoded dark classes. Migrate one page per change, replacing hex/slate classes with tokens and ad hoc boxes with `Card`, `StatusPill`, `Alert`, `EmptyState`.
+- **Overview:** service readiness, selected-organization totals, recent audit activity, and organization setup.
+- **ANUBIS:** secret versions and value access, policy management, key metadata and audit views. Secret values are revealed only by explicit, audited actions.
+- **HORUS:** CA hierarchy, CSR issuance, renewal and revocation, ACME accounts, Cloudflare DNS-01 setup and public certificate chains. CA private keys remain inside ANUBIS.
+- **OSIRIS:** Rivergate service telemetry, dependency and pool health, worker state, encrypted backup status, verification and isolated restore controls.
+- **Platform administration and authentication:** OIDC setup, identity access and administrator-only platform controls.
 
 ## Deferred
 
-- Light theme and toggle: add a `[data-theme="light"]` token block (values in rivergate-website/theme.css) once no page uses hardcoded colors.
-- Routing: views are component state today; moving to URL routes (`/secrets`, `/osiris`) enables deep links and browser back.
-- Secrets workspace: master-detail layout (project/env tree, secret list, detail drawer) is the biggest remaining design task.
+- Historical time-series charts: OSIRIS currently exposes live and process-lifetime measurements; add charts when the API retains time-series data.
+- URL-addressable module views: dashboard selection is still in-memory state, so module views do not yet support deep links or browser back/forward navigation.

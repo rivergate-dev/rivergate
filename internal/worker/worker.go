@@ -14,6 +14,7 @@ import (
 	"github.com/rivergate-dev/rivergate/internal/anubis/kms/keyprovider"
 	"github.com/rivergate-dev/rivergate/internal/anubis/secrets"
 	"github.com/rivergate-dev/rivergate/internal/osiris/observability"
+	"github.com/rivergate-dev/rivergate/internal/osiris/recovery"
 	"github.com/rivergate-dev/rivergate/internal/platform/audit"
 	"github.com/rivergate-dev/rivergate/internal/platform/audit/signing"
 	"github.com/rivergate-dev/rivergate/internal/platform/config"
@@ -43,6 +44,15 @@ func Run(ctx context.Context, logger *slog.Logger, database *pgxpool.Pool, redis
 	if err := keyService.EnsureRootKeyState(ctx); err != nil {
 		return errors.New("validate configured root key")
 	}
+	recoveryService, err := recovery.NewService(database, auditStore, cfg, root)
+	if err != nil {
+		return errors.New("configure OSIRIS recovery worker")
+	}
+	defer recoveryService.Close()
+	recoveryService.SetAuditSigner(signer)
+	recoveryService.SetJobObserver(func(_ string, duration time.Duration, worked bool, err error) {
+		telemetry.RecordJobPass("osiris_recovery", duration, worked, err)
+	})
 	dynamicService, err := dynamiccredentials.NewService(database, keyService, auditStore,
 		func(providerConfig dynamiccredentials.ProviderConfig) (dynamiccredentials.Provider, error) {
 			return dynamicregistry.New(providerConfig)
@@ -80,6 +90,7 @@ func Run(ctx context.Context, logger *slog.Logger, database *pgxpool.Pool, redis
 	hierarchyDone := make(chan struct{})
 	dynamicDone := make(chan struct{})
 	secretRotationDone := make(chan struct{})
+	recoveryDone := make(chan struct{})
 	observeJob := func(kind string) func(time.Duration, bool, error) {
 		return func(duration time.Duration, worked bool, err error) {
 			telemetry.RecordJobPass(kind, duration, worked, err)
@@ -125,6 +136,12 @@ func Run(ctx context.Context, logger *slog.Logger, database *pgxpool.Pool, redis
 			logger.Error("background job runner stopped", "job_kind", "secret_rotation_schedule")
 		}
 	}()
+	go func() {
+		defer close(recoveryDone)
+		if err := recoveryService.Run(workerCtx); err != nil {
+			logger.Error("OSIRIS recovery worker stopped")
+		}
+	}()
 	defer func() {
 		cancelWorker()
 		<-checkpointDone
@@ -132,6 +149,7 @@ func Run(ctx context.Context, logger *slog.Logger, database *pgxpool.Pool, redis
 		<-hierarchyDone
 		<-dynamicDone
 		<-secretRotationDone
+		<-recoveryDone
 	}()
 	logger.Info("worker process started", "project_key_rotation", true, "key_hierarchy_rotation", true,
 		"dynamic_credential_expiry", true, "secret_rotation_scheduler", true, "audit_checkpoints", true)

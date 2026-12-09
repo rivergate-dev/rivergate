@@ -17,6 +17,7 @@ import (
 	"github.com/rivergate-dev/rivergate/internal/anubis/signing"
 	"github.com/rivergate-dev/rivergate/internal/horus"
 	"github.com/rivergate-dev/rivergate/internal/osiris/observability"
+	"github.com/rivergate-dev/rivergate/internal/osiris/recovery"
 	"github.com/rivergate-dev/rivergate/internal/platform/audit"
 	"github.com/rivergate-dev/rivergate/internal/platform/auth"
 	"github.com/rivergate-dev/rivergate/internal/platform/cache"
@@ -122,10 +123,19 @@ func run() error {
 	if err != nil {
 		return errors.New("configure HORUS API")
 	}
+	recoveryService, err := recovery.NewService(db, auditStore, cfg, rootKeys)
+	if err != nil {
+		return errors.New("configure OSIRIS recovery service")
+	}
+	defer recoveryService.Close()
+	recoveryAPI, err := recovery.NewHandler(recoveryService)
+	if err != nil {
+		return errors.New("configure OSIRIS recovery API")
+	}
 
 	httpServer := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           server.NewHandler(logger, db, cache, auth, secretAPI, horusAPI, telemetry, cfg.WorkerHealthURL),
+		Handler:           server.NewHandler(logger, db, cache, auth, secretAPI, horusAPI, recoveryAPI, telemetry, cfg.WorkerHealthURL),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout.Std(),
 		ReadTimeout:       cfg.ReadTimeout.Std(),
 		WriteTimeout:      cfg.WriteTimeout.Std(),

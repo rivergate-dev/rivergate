@@ -3,6 +3,7 @@ package audit
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -15,6 +16,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rivergate-dev/rivergate/internal/platform/audit/signing"
 )
+
+// VerifyCheckpoint validates both the signed checkpoint bytes and their
+// correspondence to the fields stored in PostgreSQL.
+func VerifyCheckpoint(public ed25519.PublicKey, organization string, sequence int64, head []byte, keyID string, signedAt time.Time, canonical, signature []byte) error {
+	expected, err := encodeCheckpoint(organization, sequence, head, keyID, signedAt)
+	if err != nil || !bytes.Equal(expected, canonical) {
+		return errors.New("audit checkpoint fields do not match signed content")
+	}
+	return signing.Verify(public, keyID, canonical, signature)
+}
 
 // CheckpointStore signs each organization's latest uncheckpointed audit head.
 type CheckpointStore struct{ pool *pgxpool.Pool }

@@ -14,6 +14,7 @@ import {
   type Secret,
   type Version,
 } from "../lib/api";
+import { EmptyState } from "../components/ui";
 
 function ErrorText({ error }: { error: unknown }) {
   if (!error) return null;
@@ -116,7 +117,7 @@ function ResourceEditor({
   </div>;
 }
 
-export function SecretsWorkspace({ organization }: { organization: Organization | null }) {
+export function AnubisPage({ organization }: { organization: Organization | null }) {
   const client = useQueryClient();
   const [projectID, setProjectID] = useState("");
   const [environmentID, setEnvironmentID] = useState("");
@@ -234,12 +235,12 @@ export function SecretsWorkspace({ organization }: { organization: Organization 
     }
   }
 
-  if (!organization) return <EmptyPanel title="Choose an organization" detail="Select an organization in the workspace bar to browse its projects and secrets." />;
+  if (!organization) return <EmptyState title="Choose an organization" detail="Select an organization in the workspace bar to browse its projects and secrets." />;
 
   return (
     <section className="grid gap-6">
       <header>
-        <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-accent-text">ANUBIS · Secrets Engine</p>
+        <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-accent-text">ANUBIS · Secrets Management &amp; KMS</p>
         <h2 className="mt-2 text-2xl font-semibold text-text">Secret workspace</h2>
         <p className="mt-2 text-sm text-muted">Values are fetched only when you explicitly reveal them. Rivergate does not cache plaintext in the dashboard query store.</p>
       </header>
@@ -359,13 +360,9 @@ export function SecretsWorkspace({ organization }: { organization: Organization 
                 <ErrorText error={versions.error} />
               </div>
             </>}
-          </> : <EmptyPanel title="Select a secret" detail="Choose an item to view metadata and version history, or create a new secret." />}
+          </> : <EmptyState title="Select a secret" detail="Choose an item to view metadata and version history, or create a new secret." />}
         </section>
       </div>}
     </section>
   );
-}
-
-export function EmptyPanel({ title, detail }: { title: string; detail: string }) {
-  return <div className="rounded-2xl border border-dashed border-line-strong bg-surface-2 p-7"><h3 className="font-medium text-text">{title}</h3><p className="mt-2 text-sm leading-6 text-dim">{detail}</p></div>;
 }

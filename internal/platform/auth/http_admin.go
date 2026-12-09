@@ -11,6 +11,13 @@ import (
 	"github.com/rivergate-dev/rivergate/internal/platform/httpx"
 )
 
+type systemAdminSessionKey struct{}
+
+func SystemAdminPrincipal(ctx context.Context) string {
+	session, _ := ctx.Value(systemAdminSessionKey{}).(Session)
+	return session.PrincipalID
+}
+
 func (h *AuthHandler) oidcStatus(w http.ResponseWriter, r *http.Request) {
 	_, err := h.store.OIDCProviderMetadata(r.Context())
 	if errors.Is(err, ErrOIDCNotConfigured) {
@@ -148,9 +155,21 @@ func (h *AuthHandler) requireSystemAdmin(w http.ResponseWriter, r *http.Request,
 // telemetry. It intentionally requires a human system administrator session.
 func (h *AuthHandler) SystemAdminOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := h.requireSystemAdmin(w, r, false); !ok {
+		session, ok := h.requireSystemAdmin(w, r, false)
+		if !ok {
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), systemAdminSessionKey{}, session)))
+	})
+}
+
+// SystemAdminWrite requires a human system administrator session and CSRF validation.
+func (h *AuthHandler) SystemAdminWrite(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		session, ok := h.requireSystemAdmin(w, r, true)
+		if !ok {
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), systemAdminSessionKey{}, session)))
 	})
 }
